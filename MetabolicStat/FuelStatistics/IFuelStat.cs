@@ -62,11 +62,11 @@ public interface IFuelStat
     ///     mean x = sum(x) / n
     /// </summary>
     /// <returns>Mean of x</returns>
-    double MeanX();
+    double MeanX { get; }
 
     /// <summary>
     ///     mean y = sum(y) / n
     /// </summary>
     /// <returns>Mean of y</returns>
-    double MeanY();
+    double MeanY { get; }
 }

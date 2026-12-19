@@ -58,8 +58,8 @@ public class GkiStatTest
         //Assert.False((stat.IsNaN));
         //Assert.Equal(0, stat.MinX);
         //Assert.Equal(1, stat.Correlation());
-        //Assert.Equal(49.5, stat.MeanX());
-        //Assert.Equal(1, stat.Slope());
+        //Assert.Equal(49.5, stat.MeanX);
+        //Assert.Equal(1, stat.Slope);
     }
 
     private static FuelStat RandomGlucose(DateTime dateBase, out FuelStat gluMmol)

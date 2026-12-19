@@ -1,5 +1,5 @@
 ﻿using MetabolicStat.FuelStatistics;
-using MetabolicStat.StatMath;
+using LinearRegression;
 
 namespace MetabolicStat;
 
@@ -22,7 +22,7 @@ internal static class ReportWriter
             var sum = new FuelStat("sumKetone");
             var samples = 0;
 
-            var statOfStats = new Statistic();
+            var statOfStats = new LinearRegression.Regression();
 
             var result = listFuelStats
                 .Where(x => x.Name.StartsWith("BK-"))
@@ -32,7 +32,7 @@ internal static class ReportWriter
             {
                 sum.Add(item);
                 samples += (int)item.N;
-                statOfStats.Add(item.MeanX(), item.MeanY() * TimeSpan.TicksPerDay);
+                statOfStats.Add(item.MeanX, item.MeanY * TimeSpan.TicksPerDay);
             }
 
             var report = new List<string>
@@ -54,16 +54,16 @@ internal static class ReportWriter
             var mint = DateTime.MaxValue.Ticks;
             var maxt = DateTime.MinValue.Ticks;
 
-            var gkiStatOfstats = new Statistic();
-            var gluStatOfstats = new Statistic();
-            var ketStatOfstats = new Statistic();
+            var gkiStatOfstats = new LinearRegression.Regression();
+            var gluStatOfstats = new LinearRegression.Regression();
+            var ketStatOfstats = new LinearRegression.Regression();
             foreach (var item in gkiStats)
             {
                 mint = Math.Min(mint, item.FromDateTime.Ticks);
                 maxt = Math.Max(maxt, item.ToDateTime.Ticks);
                 gkiStatOfstats.Add(item.MeanX, item.MeanY * TimeSpan.TicksPerDay);
-                gluStatOfstats.Add(item.GlucoseStat.MeanX(), item.GlucoseStat.MeanY() * TimeSpan.TicksPerDay);
-                ketStatOfstats.Add(item.KetoneStat.MeanX(), item.KetoneStat.MeanY() * TimeSpan.TicksPerDay);
+                gluStatOfstats.Add(item.GlucoseStat.MeanX, item.GlucoseStat.MeanY * TimeSpan.TicksPerDay);
+                ketStatOfstats.Add(item.KetoneStat.MeanX, item.KetoneStat.MeanY * TimeSpan.TicksPerDay);
             }
 
             var gkiSamples = gkiStats.Sum((gki => gki.N));
@@ -98,7 +98,7 @@ internal static class ReportWriter
             foreach (var item in enumerable)
             {
                 statOfglucose.Add(item);
-                statOfstats.Add(item.MeanX(), item.MeanY() * TimeSpan.TicksPerDay);
+                statOfstats.Add(item.MeanX, item.MeanY * TimeSpan.TicksPerDay);
             }
 
             var timeSpan = new TimeSpan((long)statOfglucose.MaxY * TimeSpan.TicksPerDay -

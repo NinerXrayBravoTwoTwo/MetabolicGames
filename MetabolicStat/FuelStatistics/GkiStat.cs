@@ -1,24 +1,25 @@
-﻿using MetabolicStat.StatMath;
+﻿//using MetabolicStat.StatMath;
+using LinearRegression;
 
 namespace MetabolicStat.FuelStatistics;
 
 public class GkiStat : IFuelStat
 {
-    public GkiStat(Statistic glucose, Statistic ketone, string name, bool useGlucoseMmol = false)
+    public GkiStat(Regression glucose, Regression ketone, string name, bool useGlucoseMmol = false)
     {
         IsGlucoseMmol = useGlucoseMmol;
 
         var conversion = IsGlucoseMmol ? 1 : 18;
         Name = name;
 
-        MeanX = glucose.MeanX() / conversion / ketone.MeanX();
+        MeanX = glucose.MeanX / conversion / ketone.MeanX;
 
         MinX = glucose.MinX / conversion / ketone.MinX;
 
         MaxX = glucose.MaxX / conversion / ketone.MaxX;
 
 
-        MeanY = (glucose.MeanY() + ketone.MeanY()) / 2;
+        MeanY = (glucose.MeanY + ketone.MeanY) / 2;
 
         MaxY = Math.Max(glucose.MaxY, ketone.MaxY);
 
@@ -29,13 +30,13 @@ public class GkiStat : IFuelStat
 
         if (!glucose.IsNaN || !ketone.IsNaN)
         {
-            Qx2 = glucose.Qx2() / conversion / ketone.Qx2();
-            Qx = glucose.Qx() / conversion / ketone.Qx();
+            VarianceX = glucose.VarianceX / conversion / ketone.VarianceX;
+            StdDevX = glucose.StdDevX / conversion / ketone.StdDevX;
         }
         else
         {
-            Qx2 = 0;
-            Qx = 0;
+            VarianceX = 0;
+            StdDevX = 0;
         }
 
         // Save glucose and ketone gkiStat for reporting
@@ -47,10 +48,10 @@ public class GkiStat : IFuelStat
     // save mmol switch for other future calculations
     public bool IsGlucoseMmol { get; set; }
 
-    public double Qx { get; set; }
-    public double Qx2 { get; }
-    public Statistic KetoneStat { get; internal set; }
-    public Statistic GlucoseStat { get; internal set; }
+    public double VarianceX { get; set; }
+    public double StdDevX { get; }
+    public Regression KetoneStat { get; internal set; }
+    public Regression GlucoseStat { get; internal set; }
     public double MeanX { get; set; }
     public double MeanY { get; set; }
     public DateTime FromDateTime => new((long)MinY * TimeSpan.TicksPerDay);
@@ -72,15 +73,6 @@ public class GkiStat : IFuelStat
     public double MaxY { get; set; } // end date
     public double MinY { get; set; } // start date
 
-    double IFuelStat.MeanX()
-    {
-        return MeanX;
-    }
-
-    double IFuelStat.MeanY()
-    {
-        return MeanY;
-    }
 
     #region Report
 
@@ -92,11 +84,11 @@ public class GkiStat : IFuelStat
         {
             result = !GlucoseStat.IsNaN && !KetoneStat.IsNaN
                 ? $"{FromDateTime.ToShortDateString()},{Name}"
-                  + $",{MeanX:F2},{MinX:F2},{MaxX:F2},{Math.Sqrt(Qx2):F3},{Qx:F3},{N}" //GKI
-                  + $",{GlucoseStat.MeanX():F2},{GlucoseStat.MinX:F2},{GlucoseStat.MaxX:F2},{Math.Sqrt(GlucoseStat.Qx2()):F3},{GlucoseStat.Qx():F3},{GlucoseStat.N}" // GLU
-                  + $",{KetoneStat.MeanX():F2},{KetoneStat.MinX:F2},{KetoneStat.MaxX:F2},{Math.Sqrt(KetoneStat.Qx2()):F3},{KetoneStat.Qx():F3},{KetoneStat.N}" //BK
-                  + $",{GlucoseStat.Qx() / 18 / KetoneStat.Qx():F3}"
-                  + $",{GlucoseStat.MeanX() / 18:F3}"
+                  + $",{MeanX:F2},{MinX:F2},{MaxX:F2},{Math.Sqrt(VarianceX):F3},{StdDevX:F3},{N}" //GKI
+                  + $",{GlucoseStat.MeanX:F2},{GlucoseStat.MinX:F2},{GlucoseStat.MaxX:F2},{Math.Sqrt(GlucoseStat.VarianceX):F3},{GlucoseStat.StdDevX:F3},{GlucoseStat.N}" // GLU
+                  + $",{KetoneStat.MeanX:F2},{KetoneStat.MinX:F2},{KetoneStat.MaxX:F2},{Math.Sqrt(KetoneStat.VarianceX):F3},{KetoneStat.StdDevX:F3},{KetoneStat.N}" //BK
+                  + $",{GlucoseStat.StdDevX / 18 / KetoneStat.StdDevX:F3}"
+                  + $",{GlucoseStat.MeanX / 18:F3}"
                 : $",{Name},Glucose:{GlucoseStat.N},Ketone: {KetoneStat.N}";
         }
         catch (Exception error)
@@ -115,15 +107,18 @@ public class GkiStat : IFuelStat
                                    + ",QxGlu/QxBk"
                                    + ",Glu/18";
 
-    public static string Footer(Statistic gkiStat, Statistic gluStat, Statistic ketStat, double gkiSamples, double gluSamples, double ketSamples)
+    //public double MeanX { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
+    //public double MeanY { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
+
+    public static string Footer(LinearRegression.Regression gkiStat, LinearRegression.Regression gluStat, LinearRegression.Regression ketStat, double gkiSamples, double gluSamples, double ketSamples)
     {
         //var midBucket = new DateTime((long)gkiStat.MeanY() );
         var minDate = new DateTime((long)gkiStat.MinY);
         var maxDate = new DateTime((long)gkiStat.MaxY);
         return
-            $"ttlGki,{minDate.ToShortDateString()}-{maxDate.ToShortDateString()},{gkiStat.MeanX():F2},{gkiStat.MinX:F3},{gkiStat.MaxX:F3},{Math.Sqrt(gkiStat.Qx2()):F3},{gkiStat.Qx():F3},{gkiStat.N:F0}"
-            + $"\r\nttlGlu,{gluStat.MeanX():F3},{gluStat.MinX:F3},{gluStat.MaxX:F3},{Math.Sqrt(gluStat.Qx2()):F3},{gluStat.Qx():F3},{gluSamples:F0}"
-            + $"\r\nttlKet,{ketStat.MeanX():F3},{ketStat.MinX:F3},{ketStat.MaxX:F3},{Math.Sqrt(ketStat.Qx2()):F3},{ketStat.Qx():F3},{ketSamples:F0}";
+            $"ttlGki,{minDate.ToShortDateString()}-{maxDate.ToShortDateString()},{gkiStat.MeanX:F2},{gkiStat.MinX:F3},{gkiStat.MaxX:F3},{Math.Sqrt(gkiStat.VarianceX):F3},{gkiStat.StdDevX:F3},{gkiStat.N:F0}"
+            + $"\r\nttlGlu,{gluStat.MeanX:F3},{gluStat.MinX:F3},{gluStat.MaxX:F3},{Math.Sqrt(gluStat.VarianceX):F3},{gluStat.StdDevX:F3},{gluSamples:F0}"
+            + $"\r\nttlKet,{ketStat.MeanX:F3},{ketStat.MinX:F3},{ketStat.MaxX:F3},{Math.Sqrt(ketStat.VarianceX):F3},{ketStat.StdDevX:F3},{ketSamples:F0}";
     }
 
     #endregion

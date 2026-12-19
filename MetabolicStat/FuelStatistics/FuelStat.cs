@@ -1,8 +1,9 @@
-﻿using MetabolicStat.StatMath;
+﻿using LinearRegression;
+using System.Reflection.Metadata;
 
 namespace MetabolicStat.FuelStatistics;
 
-public class FuelStat : Statistic, IFuelStat
+public class FuelStat : Regression, IFuelStat
 {
     public FuelStat(string name)
     {
@@ -37,7 +38,7 @@ public class FuelStat : Statistic, IFuelStat
         get => InterpolatedCount > 0;
     }
 
-    public static string Header => "index,Interpolations,name,meanX,minX,maxX,Qx,Qy,slope,Qx2,sqrt(Qx2),N";
+    public static string Header => "index,Interpolations,name,meanX,minX,maxX,StdevY,Variance,slope,Qx2,sqrt(Qx2),N";
 
     public string Name { get; set; }
 
@@ -59,10 +60,10 @@ public class FuelStat : Statistic, IFuelStat
         string result;
         try
         {
-            var isInfin = double.IsPositiveInfinity(Slope());
+            var isInfin = double.IsPositiveInfinity(Slope);
             result = isInfin
                 ? $"Nan - {Name} - {N}"
-                : $"{FromDateTime.ToShortDateString()},{InterpolatedCount},{Name},{MeanX():F3},{MinX},{MaxX},{Qx():F4},{Qy():F4},{Slope():F4},{Qx2():F4},{Math.Sqrt(Qx2()):F4},{N}";
+                : $"{FromDateTime.ToShortDateString()},{InterpolatedCount},{Name},{MeanX:F3},{MinX},{MaxX},{StdDevX:F4},{StdDevX:F4},{Slope:F4},{VarianceX:F4},{Math.Sqrt(VarianceX):F4},{N}";
         }
         catch (Exception error)
         {
@@ -72,12 +73,22 @@ public class FuelStat : Statistic, IFuelStat
         return result;
     }
 
-    public static string Footer(Statistic stat)
+    public static string Footer(Regression stat)
     {
         //var midBucket = new DateTime((long)stat.MeanY() );
         var minDate = new DateTime((long)stat.MinY);
         var maxDate = new DateTime((long)stat.MaxY);
         return
-            $"stat-of-LRs,,{minDate.ToShortDateString()}-{maxDate.ToShortDateString()},{stat.MeanX():F2},{stat.MinX:F3},{stat.MaxX:F3},{stat.Qx():F3},,{stat.Slope():F3},{stat.Qx2():F3},{Math.Sqrt(stat.Qx2()):F3},{stat.N:N1}";
+            $"stat-of-LRs,,{minDate:d}-{maxDate.ToShortDateString()},{stat.MeanX:F2},{stat.MinX:F3},{stat.MaxX:F3},{stat.StdDevX:F3},,{stat.Slope:F3},{stat.VarianceX:F3},{Math.Sqrt(stat.VarianceX):F3},{stat.N:N1}";
+    }
+
+    double IFuelStat.MeanX
+    {
+        get => MeanX;
+    }
+
+    double IFuelStat.MeanY
+    {
+        get => MeanY;
     }
 }
