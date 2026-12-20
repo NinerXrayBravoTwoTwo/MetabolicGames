@@ -1,4 +1,4 @@
-﻿using MetabolicStat;
+﻿using LinearRegression;
 using MetabolicStat.FuelStatistics;
 using System.Text.RegularExpressions;
 
@@ -20,8 +20,9 @@ FuelStat[] Interpolate(FuelStat[] inputSet)
                 var newValue = new FuelStat(interpolateMe[i]);
                 try
                 {
-                    newValue.Add(interpolateMe[i - 1]); //  give it the average of the surrounding samples
-                    newValue.Add(interpolateMe[i + 1]);
+                    newValue
+                        .Merge(interpolateMe[i - 1])
+                        .Merge(interpolateMe[i + 1]); //  give it the average of the surrounding samples
                 }
                 catch (ArgumentOutOfRangeException)
                 {

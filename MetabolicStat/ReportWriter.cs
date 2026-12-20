@@ -30,7 +30,7 @@ internal static class ReportWriter
 
             foreach (var item in result)
             {
-                sum.Add(item);
+                sum = item.Merge(sum);
                 samples += (int)item.N;
                 statOfStats.Add(item.MeanX, item.MeanY * TimeSpan.TicksPerDay);
             }
