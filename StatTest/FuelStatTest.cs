@@ -1,5 +1,5 @@
+using LinearRegression;
 using MetabolicStat.FuelStatistics;
-using MetabolicStat.StatMath;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -35,11 +35,11 @@ public class FuelStatTest
             stat.Add(x++);
 
         _testOutputHelper.WriteLine(stat.ToString());
-        _testOutputHelper.WriteLine(((Statistic)stat).ToString());
+        _testOutputHelper.WriteLine(((Regression)stat).ToString());
 
         Assert.False(stat.IsNaN);
         Assert.Equal(0, stat.MinX);
-        Assert.Equal(1, stat.Correlation());
+        Assert.Equal(1, stat.Correlation);
         Assert.Equal(49.5, stat.MeanX);
         Assert.Equal(1, stat.Slope);
     }
@@ -57,17 +57,17 @@ public class FuelStatTest
 
         Assert.False(orig.IsNaN);
 
-        var clone = new Statistic(orig); // Base class statistic test
+        var clone = new Regression(orig); // Base class statistic test
 
         Assert.False(clone.IsNaN);
 
-        Assert.Equal(((Statistic)orig).ToString(), clone.ToString());
+        Assert.Equal(((Regression)orig).ToString(), clone.ToString());
 
         // The clone should not update if the original changes, i.e. they are not the same instance
         orig.Add(0, 0);
         _testOutputHelper.WriteLine(clone.ToString());
 
-        Assert.NotEqual(((Statistic)orig).ToString(), clone.ToString());
+        Assert.NotEqual(((Regression)orig).ToString(), clone.ToString());
         Assert.Equal(clone.N + 1, orig.N);
     }
 
