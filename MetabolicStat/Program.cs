@@ -176,7 +176,11 @@ foreach (var bucketDays in
             {
                 var name = "MGL-" + $"{nameSplit[1]}-{nameSplit[2]}";
                 var mglStat = new FuelStat(name, cgmStat);
-                mglStat.Add(bgStat); // Merge BK into CGM to create merged glucose
+               // mglStat.Add(bgStat); // Merge BK into CGM to create merged glucose
+
+                var bgStatMerged = mglStat.Merge(bgStat); // Merge BG into CGM to create merged glucose
+                mglStat = bgStatMerged; // use the merged stat for reporting -- Do I need an explicit cast here?  It is a FuelStat already.
+
                 mgList2.Add(mglStat);
             }
             else
