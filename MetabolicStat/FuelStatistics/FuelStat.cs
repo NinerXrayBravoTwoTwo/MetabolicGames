@@ -29,6 +29,25 @@ public class FuelStat : Regression, IFuelStat
 
     public int InterpolatedCount { get; set; }
 
+    /// <summary>
+    ///     Copy a merged library Regression into a new FuelStat, keeping this bucket's Name.
+    /// </summary>
+    private FuelStat(string name, Regression merged, int interpolatedCount) : base(merged)
+    {
+        Name = name;
+        InterpolatedCount = interpolatedCount;
+    }
+
+    /// <summary>
+    ///     Merge another bucket into this one (additive property of regressions).
+    ///     Returns a new FuelStat; neither operand is changed. Name and interpolation count come from this instance,
+    ///     as they did when the old in-place Add(Statistic) merged into the receiver.
+    /// </summary>
+    public FuelStat Merge(FuelStat other)
+    {
+        return new FuelStat(Name, base.Merge(other), InterpolatedCount);
+    }
+
     public bool IsInterpolated
     {
         set

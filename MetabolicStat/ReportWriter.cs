@@ -97,7 +97,7 @@ internal static class ReportWriter
 
             foreach (var item in enumerable)
             {
-                statOfglucose.Add(item);
+                statOfglucose = statOfglucose.Merge(item);
                 statOfstats.Add(item.MeanX, item.MeanY * TimeSpan.TicksPerDay);
             }
 
