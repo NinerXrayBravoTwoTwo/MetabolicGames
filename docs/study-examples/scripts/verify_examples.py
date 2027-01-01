@@ -528,16 +528,100 @@ def main():
     kept_days = set(r["day"] for r in kept)
     check("real study days with readings", len(kept_days),
           num(find_row(table_after(rep, "## 1. Data coverage"), "Days with at least one kept reading")[1].split(" of ")[0]), 0)
-    periods = table_after(rep, "| Study period | n |")[1:]
-    last_day = (datetime.fromisoformat(end) - day0).days
-    expected_periods = list(range(0, last_day + 1, 30))
-    check("real study period count", len(expected_periods), len(periods), 0)
-    for lo, row in zip(expected_periods, periods):
-        hi = min(lo + 29, last_day)
-        check("real study period label %d" % lo, "days %d–%d" % (lo, hi), row[0])
-        vals = [mmol(k) for k in ks if lo <= (datetime.fromisoformat(k["day"]) - day0).days <= hi]
-        check("real study period n %d" % lo, len(vals), num(row[1]), 0)
-        check("real study period GM %d" % lo, gm(vals), num(row[2]))
+    # Weekly bins and quarter bins. x is the absolute study day from day 0 00:00, recorded clock.
+    origin_local = datetime.fromisoformat(start)
+    def sx(r):
+        return (r["local"] - origin_local).total_seconds() / 86400.0
+    span = (datetime.fromisoformat(end) - origin_local).days + 1
+    weeks = {}
+    for k in ks:
+        w = int(sx(k) // 7) + 1
+        weeks.setdefault(w, []).append(k)
+    week_rows = table_after(rep, "| Week | n |")[1:]
+    check("real week count", len(weeks), len(week_rows), 0)
+    for w, row in zip(sorted(weeks), week_rows):
+        check("real week label %d" % w, "week %02d" % w, row[0])
+        vals = [mmol(k) for k in weeks[w]]
+        check("real week n %d" % w, len(vals), num(row[1]), 0)
+        check("real week GM %d" % w, gm(vals), num(row[2]))
+
+    def library_mergecheck(groups):
+        """Split-and-merge check through LinearRegression.Pvalues (libstats mergecheck)."""
+        import csv as _csv
+        import subprocess
+        import tempfile
+        libdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "libstats")
+        env = dict(os.environ)
+        env["PATH"] = os.path.expanduser("~/.dotnet") + os.pathsep + env.get("PATH", "")
+        env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+        subprocess.run(["dotnet", "build", "-c", "Release", "--nologo", "-v", "q"], cwd=libdir, check=True,
+                       env=env, stdout=subprocess.DEVNULL)
+        dll = os.path.join(libdir, "bin", "Release", "net10.0", "LibStats.dll")
+        def fmt(pts):
+            return " ".join("%r:%r" % (float(x), float(y)) for x, y in pts)
+        with tempfile.TemporaryDirectory() as td:
+            req = os.path.join(td, "req.csv")
+            res = os.path.join(td, "res.csv")
+            with open(req, "w", newline="") as f:
+                w = _csv.DictWriter(f, fieldnames=["id", "op", "curve", "level", "points", "grid", "parts"])
+                w.writeheader()
+                w.writerow({"id": "merge", "op": "mergecheck", "curve": "linear", "level": "0.95",
+                            "points": "", "grid": "", "parts": "|".join(fmt(g) for g in groups)})
+            subprocess.run(["dotnet", dll, req, res], check=True, env=env)
+            with open(res, newline="") as f:
+                row = next(_csv.DictReader(f))
+        return float(row["slope"]), float(row["intercept"]), float(row["merge_max_abs_diff"])
+
+    week_groups = [[(sx(k), mmol(k)) for k in weeks[w]] for w in sorted(weeks)]
+    slope, intercept, mdiff = library_mergecheck(week_groups)
+    direct = ols([sx(k) for k in ks], [mmol(k) for k in ks])
+    check("real weekly merge slope", direct["slope"], slope, 1e-9)
+    check("real weekly merge intercept", direct["intercept"], intercept, 1e-9)
+    CHECKS[0] += 1
+    if not (mdiff < 1e-12):
+        FAILS.append("real weekly library merge differs from direct fit: %r" % mdiff)
+
+    q = span / 4.0
+    edges = [0.0, q, 2 * q, 3 * q, float(span)]
+    def qnum(x):
+        for i in range(4):
+            if edges[i] <= x < edges[i + 1] or (i == 3 and abs(x - edges[4]) < 1e-9):
+                return i + 1
+        raise ValueError(x)
+    quarters = {i: [] for i in range(1, 5)}
+    for k in ks:
+        quarters[qnum(sx(k))].append(k)
+    qrows = table_after(rep, "| Quarter | Study-day interval | n |")[1:]
+    check("real quarter count", 4, len(qrows), 0)
+    for i, row in zip(range(1, 5), qrows):
+        check("real quarter label %d" % i, str(i), row[0])
+        vals = [mmol(k) for k in quarters[i]]
+        check("real quarter n %d" % i, len(vals), num(row[2]), 0)
+        check("real quarter GM %d" % i, gm(vals), num(row[3]))
+    q_groups = [[(sx(k), mmol(k)) for k in quarters[i]] for i in range(1, 5)]
+    slope, intercept, mdiff = library_mergecheck(q_groups)
+    direct = ols([sx(k) for k in ks], [mmol(k) for k in ks])
+    check("real quarter merge slope", direct["slope"], slope, 1e-9)
+    check("real quarter merge intercept", direct["intercept"], intercept, 1e-9)
+    CHECKS[0] += 1
+    if not (mdiff < 1e-12):
+        FAILS.append("real quarter library merge differs from direct fit: %r" % mdiff)
+
+    # Descriptive morning and evening windows, inclusive, recorded clock.
+    def hours(r):
+        t = r["local"]
+        return t.hour + t.minute / 60.0 + t.second / 3600.0
+    tod_rows = table_after(rep, "| Analyte | Window |")[1:]
+    for typ in ("ketone", "glucose"):
+        rs = [r for r in kept if r["type"] == typ]
+        for name, lo, hi, label in (("morning", 6, 9, "morning"), ("evening", 18, 21, "evening")):
+            sel = [r for r in rs if lo <= hours(r) <= hi]
+            row = next(rw for rw in tod_rows if rw[0].startswith(typ) and rw[1].startswith(label))
+            vals = [mmol(r) for r in sel]
+            check("real tod n %s %s" % (typ, name), len(vals), num(row[2]), 0)
+            check("real tod mean %s %s" % (typ, name), float(np.mean(vals)), num(row[3]))
+            check("real tod GM %s %s" % (typ, name), gm(vals), num(row[4]))
+            check("real tod SD %s %s" % (typ, name), float(np.std(vals, ddof=1)), num(row[5]))
 
     # de-identification checks
     CHECKS[0] += 1

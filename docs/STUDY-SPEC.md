@@ -119,17 +119,56 @@ Proposed contents, kept lean:
 
 1. **Data coverage.** First and last reading, number of ketone and glucose readings, days with readings out of days in the period, by year.
 2. **Screening summary.** Counts removed by each rule, the list of removed readings with reasons, and readings flagged for review.
-3. **Ketone statistics.** Geometric mean, arithmetic mean, sample standard deviation, minimum, quartiles and maximum; daily geometric means; a regression of ketone on time over the period, with slope, 95% confidence interval and p-value, and optionally the same on ln(ketone); monthly regressions, with a check that merging them reproduces the regression over the whole period.
+3. **Ketone statistics.** Geometric mean, arithmetic mean, sample standard deviation, minimum, quartiles and maximum; daily geometric means; a regression of ketone on time over the period, with slope, 95% confidence interval and p-value, and optionally the same on ln(ketone); numbered weekly regressions, with a check that merging them reproduces the regression over the whole period; and quarter regressions (section 8.1).
 4. **Measured pairs**, only where the participant has glucose readings throughout.
 5. **Estimated glucose, GKI and M** (section 9), with intervals, clearly labelled as estimates.
 
+
+### 8.1 Bins: numbered weeks and quarters
+
+The base unit is the numbered week. Week w covers the half-open interval of absolute study days [7(w − 1), 7w), counted from day 0 at 00:00. Weeks are numbered from 1. A study year that includes both the start date and the anniversary date spans days 0 through 365, so the last week is week 53 and is shorter than seven days; it ends at the end of the study span.
+
+A quarter is one quarter of the participant's total study span, so the quarter length is the span divided by 4 and the edges are fractional days, not midnights. This matches the current app. For a study year that includes both end dates, the span used here is 366 days, from the start of day 0 to the end of day 365. Each quarter is then 91.5 days, and the edges are 0, 91.5, 183, 274.5 and 366. Intervals are half-open, except that the last quarter includes its end. If a participant's span is defined differently, the edges move with it; the definition of the span is listed as a decision for the author (section 16).
+
+The x value of every weekly, quarter and whole-period regression is the absolute study day, including the recorded clock time. Because x is not reset at the start of a bin, the regression sums are additive: merging the weekly regressions with `Regression.Merge` reproduces the regression fitted directly to all readings. A quarter edge can fall inside a week, so a quarter regression is fitted from the readings that fall in that quarter, not by merging whole weeks. The quarter regressions are themselves additive and can be merged to the same direct fit.
+
+The earlier example used 30-day study periods. Those are replaced by the numbered weeks and the quarters above.
+
 An optional cohort summary would give, for each participant, the coverage, counts removed, ketone geometric mean, ketone trend and estimated summaries, plus cohort medians. It is not specified further here.
+
+
+### 8.2 Time of day
+
+Soto-Mota, Boëthius, Deloudi, Fante, Spritzler and Greenow (2026) analysed 11,858,248 capillary blood β-hydroxybutyrate (BHB) readings from 140,024 users of Keto-Mojo meters. They fitted a single-component cosinor,
+
+Y = M + β1 cos(2πt/24) + β2 sin(2πt/24) + ε,
+
+where t is local clock time in hours, M is the mesor, the amplitude is √(β1² + β2²), and the acrophase is the clock time of the fitted maximum, arctan(−β2/β1). The population fit gave a mesor of 1.15 mmol/L, an amplitude of 0.085 mmol/L (7.42% of the mesor) and an acrophase at 19:15 local time (p < 0.001). Hour by hour, the mean was lowest at 09:00 (1.06 mmol/L) and highest at 17:00 (1.23 mmol/L). A linear mixed-effects model with a random intercept for user, comparing morning (06:00 to 09:00) with evening (18:00 to 21:00) within users, found evening BHB 15.14% higher than morning (1.23 vs 1.06 mmol/L, p < 2e-16; 4,191,472 readings, 131,345 users). On concurrent BHB and glucose readings, the fitted BHB acrophase was 18:24 and the fitted glucose acrophase was 04:25, so the two analytes had opposing 24-hour profiles; the glucose amplitude was 2.8 mg/dL, and evening glucose was 3.5 mg/dL (3.5%) lower than morning glucose. Each reading was expressed in the user's own local clock time. The authors conclude that morning-only measurement samples the lowest point of the cycle and underestimates the daily average by approximately 15%, and that clock time should be recorded and standardized. They note that the pattern combines endogenous timing and daily behaviour, and that it should not be extrapolated to the general population or to insulin-deficient diabetes. The circadian analysis restricted BHB to 0.3–8.0 mmol/L.
+
+**Why this matters here.** The study's glucose anchors are fasting morning readings (section 9). Those readings fall near the low point of the ketone cycle and, on the paper's concurrent analysis, near the high point of the glucose cycle. A ketone summary, or a glucose, GKI or M estimate, that mixes morning anchors with readings taken later in the day therefore mixes different points of the daily cycle. The bias is in the comparison of times of day, not only in the level.
+
+**Design consequences.**
+
+1. **Record clock time.** Every retained reading keeps its recorded local clock time. The report already keeps times of day (section 11). Clock time is the recorded local time on the reading, not a converted UTC time. The study does not collect participant location, and a UTC offset is omitted from shared reports, so the recorded clock is the time used.
+2. **Compare like with like.** Where a comparison depends on level, compare readings taken at like times of day. The anchors are morning readings, so an estimate anchored on them is most directly comparable with other morning readings. The validation plan already scores hidden morning readings separately (section 10). The paper's windows, morning 06:00 to 09:00 and evening 18:00 to 21:00, are the proposed windows for a descriptive morning-versus-evening comparison. The paper does not state whether the ends of those windows are included; the example includes both ends, and that choice is listed for the author.
+3. **Adjusting for time of day.** An adjustment would model the daily cycle, for example by the cosinor above, which is a regression of the reading on the cosine and sine of clock time, or by including clock time in a comparison. LinearRegression.Pvalues 2.4.1 does not provide multiple regression or a cosinor (section 14). No such adjustment is computed in this specification or in the examples. Whether to request that capability from the library is a decision for the author, and no request has been sent.
+
+**Descriptive example.** On the real participant's study year, using kept readings and the paper's windows with both ends included, the morning and evening readings were:
+
+| Analyte | Window | n | Arithmetic mean | Geometric mean | Sample SD |
+|---|---|---:|---:|---:|---:|
+| Ketone (mmol/L) | morning 06:00–09:00 | 236 | 1.221 | 1.020 | 0.714 |
+| Ketone (mmol/L) | evening 18:00–21:00 | 95 | 1.852 | 1.493 | 1.150 |
+| Glucose (mmol/L) | morning 06:00–09:00 | 242 | 4.934 | 4.874 | 0.825 |
+| Glucose (mmol/L) | evening 18:00–21:00 | 93 | 4.601 | 4.553 | 0.662 |
+
+The evening ketone arithmetic mean was 0.630 mmol/L higher than the morning mean, a ratio of 1.516 (+51.6%). The evening glucose arithmetic mean was 0.333 mmol/L lower than the morning mean, a ratio of 0.933 (−6.7%). These are descriptive summaries of one participant. They are not a mixed-effects contrast, and no test of the difference is reported. The arithmetic means and sample standard deviations are from LinearRegression.Pvalues. The same table is in the real-data example.
 
 ## 9. Estimating glucose, GKI and M
 
 **The problem.** A participant may have ketone readings throughout the year but glucose only at the ends. GKI and M need both. Any glucose assigned to the other ketone readings is an estimate.
 
-**Selecting the anchors.** The study readings were always taken fasting in the morning. The anchors are therefore the fasting morning glucose readings nearest each end of the participant's study year, after screening. Morning is defined by the parameter `morning_end`, with a proposed default of 10:00 local time: the morning reading of a day is the day's first retained glucose reading from 00:00 up to, but not including, `morning_end`. Fasting status follows from the study protocol. The first day of the study with such a reading gives the start anchor, and the last day gives the end anchor. If the day's morning glucose reading cannot be paired with a ketone and the estimator requires a pair, the next eligible day toward the middle of the year is used.
+**Selecting the anchors.** The study readings were always taken fasting in the morning. Those anchors are morning readings, near the low point of the daily ketone cycle described in section 8.2, so an estimate anchored on them is tied to morning clock time. The anchors are therefore the fasting morning glucose readings nearest each end of the participant's study year, after screening. Morning is defined by the parameter `morning_end`, with a proposed default of 10:00 local time: the morning reading of a day is the day's first retained glucose reading from 00:00 up to, but not including, `morning_end`. Fasting status follows from the study protocol. The first day of the study with such a reading gives the start anchor, and the last day gives the end anchor. If the day's morning glucose reading cannot be paired with a ketone and the estimator requires a pair, the next eligible day toward the middle of the year is used.
 
 **Candidates.**
 
@@ -165,7 +204,7 @@ The linear fits covered more of the hidden readings, with wider intervals. One p
 
 ## 10. Validation plan
 
-1. **Hide and compare.** For records with glucose throughout, hide all glucose readings except the two fasting morning anchors nearest the ends of the study year (section 9), estimate, and compare with the hidden measured glucose: bias, mean absolute error, RMSE, and the coverage and width of the 95% prediction intervals. Score all hidden paired readings, and also the hidden morning readings separately, because the study readings were taken in the morning. The real-data example is one such check.
+1. **Hide and compare.** For records with glucose throughout, hide all glucose readings except the two fasting morning anchors nearest the ends of the study year (section 9), estimate, and compare with the hidden measured glucose: bias, mean absolute error, RMSE, and the coverage and width of the 95% prediction intervals. Score all hidden paired readings, and also the hidden morning readings separately, because the study readings were taken in the morning. Where clock time is available, also compare hidden readings in the paper's morning window with hidden readings at other times, so that a time-of-day difference is not counted as an estimation error (section 8.2). The real-data example is one such check.
 2. **Reference data kept apart.** Fit the reference relationship without the year or participant being predicted.
 3. **Leave-one-participant-out**, once several participants with glucose throughout are available: fit the reference on the others and repeat check 1.
 4. **Report coverage honestly.** If intervals cover far more or far less than 95% of hidden measurements, the intervals are not calibrated for this use.
@@ -211,13 +250,16 @@ Keto_Cta identifies subjects by the 1-based data-row number of its source datase
 - [Real meter data report](study-examples/real-meter-report.md): "Real meter data from one Keto-CTA participant; identity withheld for a blinded comparison, and disclosed by the author on request." The study team can compare this report with their own analysis of this participant's record, as a blinded check on the method. The author will disclose whose record it is on request.
 
 Verification done for the examples:
-- `scripts/verify_examples.py` reparses the inputs, applies the screening rules independently, recomputes descriptive statistics from their definitions and regressions by ordinary least squares, and checks 202 values against the reports. All agreed.
-- The monthly ketone regressions, merged with `Regression.Merge`, reproduced the regression over all readings.
+- `scripts/verify_examples.py` reparses the inputs, applies the screening rules independently, recomputes descriptive statistics from their definitions and regressions by ordinary least squares, and checks 357 values against the reports. All agreed.
+- The numbered weekly ketone regressions, and separately the four quarter regressions, merged with `Regression.Merge` through the library helper, reproduced the regression fitted directly to all ketone readings. The verifier repeats that split-and-merge check.
+- The morning and evening descriptive table was recomputed from the kept readings.
 - The geometric-mean identity and the M anchors were checked numerically.
 
 Not yet done: the software implementation, automated tests in the repository, and validation on more than one participant. Proposed tests: each screening rule on synthetic data, split-and-merge checks of regressions, pairing cases, and a golden-file test of a report.
 
-**Library.** No statistic needed here is missing from LinearRegression.Pvalues 2.4.1 for the regressions, slope tests and prediction intervals. The library has no mixed-effects model, so the uncertainty of a participant offset estimated from two anchors is not available from it; whether that uncertainty should be included in the intervals is open.
+**Library.** LinearRegression.Pvalues 2.4.1 (source tag v2.4.1) fits ordinary least squares on one predictor, y = a + b·x, including the curve transforms (linear, exponential, power/log-log and logarithmic), prediction and mean-response intervals, `Regression.Merge`, slope comparisons, and stacked regressions. `StackedRegression` fits a separate simple regression at each level; it is not a regression on several predictors. The source at that tag has no multiple-regression type and no cosinor, and no method that fits y on the cosine and sine of clock time. The regressions, slope tests, prediction intervals and merges used in this specification are available. The library has no mixed-effects model, so the uncertainty of a participant offset estimated from two anchors is not available from it; whether that uncertainty should be included in the intervals is open.
+
+A possible library request, not sent, and only if the author agrees: a multiple regression, or a cosinor that regresses a reading on cos(2πt/24) and sin(2πt/24), so that time of day could be adjusted for as in section 8.2. Until then, time-of-day comparisons in this specification stay descriptive.
 
 ## 15. Questions for the study team
 
@@ -228,6 +270,8 @@ Not yet done: the software implementation, automated tests in the repository, an
 5. How should participants with too little data be handled, for example very few ketone readings or only one usable anchor?
 6. Which report format is preferred: Markdown, CSV, PDF, or a combination?
 7. Are the de-identification rules in section 11 sufficient for reports that will be shared?
+8. Do the participant exports carry the recorded local clock time of each reading, so that morning and evening windows can be applied as in section 8.2?
+9. Were ketone readings, as well as the glucose anchors, taken only fasting in the morning, or also at other times of day?
 
 ## 16. Decisions for the author
 
@@ -235,6 +279,9 @@ Not yet done: the software implementation, automated tests in the repository, an
 2. Whether the proposed default for `morning_end`, 10:00 local time, is suitable.
 3. Whether uncorroborated whole-hour candidates are flagged only, as in the examples.
 4. Whether the anchor offset uncertainty should be included in the intervals of (b).
+5. The span used to form quarters. The example divides 366 days, from the start of day 0 to the end of day 365, into four quarters of 91.5 days. Another definition, such as the 365 elapsed days from the start date to the anniversary, would move the fractional edges.
+6. Whether the morning (06:00 to 09:00) and evening (18:00 to 21:00) windows include both ends. The example includes both ends; the paper does not state the boundary rule.
+7. Whether to ask the LinearRegression.Pvalues maintainer for multiple regression or a cosinor, so that readings could be adjusted for time of day. No request has been sent.
 
 ## References
 
@@ -242,5 +289,6 @@ Not yet done: the software implementation, automated tests in the repository, an
 - Pearson, K. (1897). Mathematical contributions to the theory of evolution.—On a form of spurious correlation which may arise when indices are used in the measurement of organs. *Proceedings of the Royal Society of London*, 60, 489–498. [doi:10.1098/rspl.1896.0076](https://doi.org/10.1098/rspl.1896.0076).
 - Kutner, M. H., Nachtsheim, C. J., and Neter, J. (2004). *Applied Linear Regression Models*, 4th ed. McGraw-Hill/Irwin. ISBN 0-07-301344-7.
 - U.S. Department of Health and Human Services. 45 CFR 164.514, Other requirements relating to uses and disclosures of protected health information. [eCFR](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514).
+- Soto-Mota, A., Boëthius, S., Deloudi, S., Fante, C., Spritzler, F., and Greenow, D. (2026). Morning trough, evening peak: 11.8 million measurements reveal a circadian rhythm of blood β-hydroxybutyrate and its inverse coupling with glucose. *Nutrition & Metabolism*. Article in Press. Received 13 April 2026; accepted 4 November 2026. [doi:10.1186/s12986-026-01245-7](https://doi.org/10.1186/s12986-026-01245-7).
 - LinearRegression.Pvalues: [docs/MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md), [docs/API-MAP.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/API-MAP.md).
 - MetabolicGames redesign design note: [DESIGN.md](DESIGN.md). Exclusion list format: [data/exclusions.txt](../data/exclusions.txt).

@@ -50,7 +50,9 @@ FULL_START = date(2021, 1, 1)
 FULL_END = date(2024, 12, 31)
 # The morning reading of a day is its first retained glucose reading before this local time.
 MORNING_END = time(10, 0)
-STUDY_BLOCK_DAYS = 30
+WEEK_DAYS = 7.0
+# Span of the study interval: from the start of study day 0 to the end of the last study day.
+STUDY_SPAN_DAYS = (WINDOW_END - WINDOW_START).days + 1
 
 
 # ---------------------------------------------------------------- parsing
@@ -617,12 +619,43 @@ def tdays(r, origin):
     return (r["t"] - origin.replace(tzinfo=r["t"].tzinfo)).total_seconds() / 86400.0
 
 
+def study_x(r, origin):
+    """Absolute study day, including the recorded clock time. Day 0 starts at 00:00."""
+    return (r["local"] - origin).total_seconds() / 86400.0
+
+
+def week_number(x):
+    return int(x // WEEK_DAYS) + 1
+
+
+def quarter_edges(span=STUDY_SPAN_DAYS):
+    q = span / 4.0
+    return [0.0, q, 2 * q, 3 * q, float(span)]
+
+
+def quarter_number(x, span=STUDY_SPAN_DAYS):
+    edges = quarter_edges(span)
+    for i in range(4):
+        if edges[i] <= x < edges[i + 1] or (i == 3 and x == edges[4]):
+            return i + 1
+    raise ValueError("study day outside the study span: %r" % x)
+
+
 def period_key(r, res_relative, origin):
     if not res_relative:
         return r["day"][:7]
-    start = ((date.fromisoformat(r["day"]) - origin.date()).days // STUDY_BLOCK_DAYS) * STUDY_BLOCK_DAYS
-    end = min(start + STUDY_BLOCK_DAYS - 1, (WINDOW_END - WINDOW_START).days)
-    return "days %03d–%03d" % (start, end)
+    return "week %02d" % week_number(study_x(r, origin))
+
+
+def clock_hours(r):
+    t = r["local"]
+    return t.hour + t.minute / 60.0 + t.second / 3600.0 + t.microsecond / 3.6e9
+
+
+def in_clock_window(r, start_h, end_h):
+    """Inclusive clock-time window, in hours."""
+    h = clock_hours(r)
+    return start_h <= h <= end_h
 
 
 def in_period(r, m, res):
@@ -672,11 +705,19 @@ def analyse(lib, tag, kept, origin, period_start, period_end, relative=False):
     # monthly or study-period regressions of ketone on time, merged
     months = defaultdict(list)
     for k in ks:
-        months[period_key(k, relative, origin)].append((tdays(k, origin), k["mmol"]))
+        months[period_key(k, relative, origin)].append((study_x(k, origin) if relative else tdays(k, origin), k["mmol"]))
     parts = [months[m] for m in sorted(months)]
     lib.add(tag + "|kmerge", "mergecheck", parts=parts)
     res["months"] = sorted(months)
     res["relative"] = relative
+    if relative:
+        quarters = defaultdict(list)
+        for k in ks:
+            quarters[quarter_number(study_x(k, origin))].append((study_x(k, origin), k["mmol"]))
+        res["quarters"] = sorted(quarters)
+        lib.add(tag + "|qmerge", "mergecheck", parts=[quarters[q] for q in res["quarters"]])
+        for q in res["quarters"]:
+            lib.add("%s|quarter|%d" % (tag, q), "fit", quarters[q])
     res["origin"] = origin
     # daily geometric means of ketones
     byday = defaultdict(list)
@@ -886,6 +927,12 @@ def main():
     estimate_year(lib, "SY", s_pairs, s_anchor, s_ref_points, date(2023, 1, 1), date(2023, 12, 31))
 
     monthly_rows(lib, "A", A, origin)
+    tod = {}
+    for typ, rows_t in (("ketone", A["ketones"]), ("glucose", A["glucoses"])):
+        for name, lo, hi in (("morning", 6.0, 9.0), ("evening", 18.0, 21.0)):
+            sel = [r for r in rows_t if in_clock_window(r, lo, hi)]
+            tod[(typ, name)] = sel
+            lib.add("A|tod|%s|%s" % (typ, name), "describe", [(0, r["mmol"]) for r in sel])
     monthly_rows(lib, "S", S, s_origin)
     lib.run()
 
@@ -899,6 +946,7 @@ def main():
     import pickle
     with open(os.path.join(tempfile.gettempdir(), "mg_examples_ctx.pkl"), "wb") as f:
         pickle.dump(ctx, f)
+    ctx["tod"] = tod
     summarize(ctx)
     write_reports(ctx)
 
@@ -962,7 +1010,7 @@ def coverage_table(kept, start, end):
 def monthly_rows(lib, tag, res, origin):
     out = []
     for m in res["months"]:
-        pts = [(tdays(k, origin), k["mmol"]) for k in res["ketones"] if in_period(k, m, res)]
+        pts = [((study_x(k, origin) if res.get("relative") else tdays(k, origin)), k["mmol"]) for k in res["ketones"] if in_period(k, m, res)]
         lib.add("%s|month|%s" % (tag, m), "fit", pts)
         lib.add("%s|monthdesc|%s" % (tag, m), "describe", [(0, y) for x, y in pts])
         out.append(m)
@@ -1062,9 +1110,9 @@ def ketone_section(lib, tag, res, start, end):
     L.append("Trend of ln(ketone) against time: slope %s per day (95%% CI %s to %s), p = %s, about %s%% per year." % (fmt(lt["slope"], 6), fmt(lt["slope_ci_low"], 6), fmt(lt["slope_ci_high"], 6), fmt_p(lt["p_value"]), fmt(pct, 1)))
     L.append("")
     mc = lib.one(tag + "|kmerge")
-    L.append("Check of the additive property: the %d %s ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: %s)." % (len(res["months"]), "30-day study-period" if res.get("relative") else "monthly", "%.1e" % mc["merge_max_abs_diff"]))
+    L.append("Check of the additive property: the %d %s ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: %s)." % (len(res["months"]), "weekly" if res.get("relative") else "monthly", "%.1e" % mc["merge_max_abs_diff"]))
     L.append("")
-    L.append("| %s | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |" % ("Study period" if res.get("relative") else "Month"))
+    L.append("| %s | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |" % ("Week" if res.get("relative") else "Month"))
     L.append("|---|---:|---:|---:|---:|")
     for m in res["months"]:
         f = lib.one("%s|month|%s" % (tag, m))
@@ -1306,6 +1354,36 @@ def write_synthetic(c):
     make_charts("synthetic", SYN_LABEL, S, est, date(2023, 1, 1), date(2023, 12, 31), c["s_anchor"], "synthetic participant")
 
 
+def time_of_day_lines(c):
+    lib = c["lib"]
+    B = "> **%s**" % REAL_LABEL
+    L = ["## 3a. Time of day: morning and evening windows", "", B, "",
+         "Descriptive comparison using the windows of Soto-Mota et al.: morning 06:00 to 09:00 and evening 18:00 to 21:00, recorded local clock time, both ends included. No test of the difference is reported. The means and sample standard deviations are from LinearRegression.Pvalues.",
+         "",
+         "| Analyte | Window | n | Arithmetic mean | Geometric mean | Sample SD |",
+         "|---|---|---:|---:|---:|---:|"]
+    summary = {}
+    for typ in ("ketone", "glucose"):
+        for name in ("morning", "evening"):
+            sel = c["tod"][(typ, name)]
+            d = lib.one("A|tod|%s|%s" % (typ, name))
+            vals = [r["mmol"] for r in sel]
+            gm = gmean(vals) if vals else float("nan")
+            summary[(typ, name)] = (len(sel), d["mean_y"], gm, d["sd_y"])
+            L.append("| %s (mmol/L) | %s | %d | %s | %s | %s |" % (
+                typ, "morning 06:00-09:00" if name == "morning" else "evening 18:00-21:00",
+                len(sel), fmt(d["mean_y"], 3), fmt(gm, 3), fmt(d["sd_y"], 3)))
+    L.append("")
+    for typ in ("ketone", "glucose"):
+        m = summary[(typ, "morning")]
+        e = summary[(typ, "evening")]
+        L.append("%s: evening arithmetic mean minus morning arithmetic mean = %s mmol/L; evening / morning = %s (%s%%)." % (
+            typ.capitalize(), fmt(e[1] - m[1], 3), fmt(e[1] / m[1], 3), fmt((e[1] / m[1] - 1) * 100, 1)))
+        L.append("")
+    L += ["These are descriptive summaries of one participant's study year. They are not a mixed-effects contrast, and they are not compared with the paper's population estimates by a statistical test.", ""]
+    return L
+
+
 def write_real(c):
     lib, A = c["lib"], c["A"]
     win = c["win"]
@@ -1329,15 +1407,21 @@ def write_real(c):
           "| Glucose readings kept | %d |" % len(A["glucoses"]),
           "| Days with at least one kept reading | %d of %d |" % (A["days_with"], A["period_days"]),
           ""]
-    L += ["| Study period | Ketone readings kept | Glucose readings kept | Days with readings |", "|---|---:|---:|---:|"]
-    # four approximately equal study periods; the last includes the anniversary day
+    edges = quarter_edges()
+    L += ["| Quarter | Study-day interval | Ketone readings kept | Glucose readings kept | Days with readings |",
+          "|---|---|---:|---:|---:|"]
+    origin_cov = datetime(WINDOW_START.year, WINDOW_START.month, WINDOW_START.day)
     for q in range(4):
-        lo = q * 91
-        hi = (q + 1) * 91 - 1 if q < 3 else (WINDOW_END - WINDOW_START).days
-        rs = [r for r in c["kept"] if lo <= dz.day(r["day"]) <= hi]
-        L.append("| days %d–%d | %d | %d | %d |" % (lo, hi, sum(r["type"] == "ketone" for r in rs),
-                 sum(r["type"] == "glucose" for r in rs), len(set(r["day"] for r in rs))))
+        lo, hi = edges[q], edges[q + 1]
+        rs = [r for r in c["kept"] if quarter_number(study_x(r, origin_cov)) == q + 1]
+        close = "]" if q == 3 else ")"
+        L.append("| %d | [%s, %s%s | %d | %d | %d |" % (
+            q + 1, fmt(lo, 1), fmt(hi, 1), close,
+            sum(r["type"] == "ketone" for r in rs),
+            sum(r["type"] == "glucose" for r in rs),
+            len(set(r["day"] for r in rs))))
     L.append("")
+    L += ["Quarters divide this participant's study span into four equal parts. The span is %s days, from the start of day 0 to the end of day %d, so each quarter is %s days and the edges are not at midnight. Intervals are half-open, except that the last quarter includes its end." % (fmt(STUDY_SPAN_DAYS, 0), (WINDOW_END - WINDOW_START).days, fmt(STUDY_SPAN_DAYS / 4.0, 1)), ""]
     L += ["## 2. Screening", "", B, ""] + rules_lines(real=True) + [""]
     L += screening_lines(win, c["removals"], c["flags"], c["kept"]) + [""]
     shifted = [x for x in c["removals"] if x["rule"].startswith("D1")]
@@ -1354,8 +1438,22 @@ def write_real(c):
     ks_lines = [l.replace("days from %s 00:00, recorded clock" % WINDOW_START.isoformat(), "days from day 0 00:00, recorded clock") for l in ks_lines]
     ks_lines = [re.sub(r"^\| days (\d{3})–(\d{3}) \|", lambda m: "| days %d–%d |" % (int(m.group(1)), int(m.group(2))), l) for l in ks_lines]
     L += ["## 3. Ketone statistics", "", B, ""] + ks_lines + [""]
-    L += ["Each row covers 30 study-relative days counted from day 0, except the shorter last row. Calendar-month boundaries are not shown, because they would reveal information about the start date.", ""]
+    L += ["Weeks are numbered from 1. Week w covers the half-open interval of absolute study days [7(w − 1), 7w), except that the last week ends at the end of the study span. The x value of every regression is the absolute study day, including the recorded clock time, so merging the weekly regressions reproduces the regression over all readings.", ""]
+    qc = lib.one("A|qmerge")
+    L += ["Quarter regressions of ketone on absolute study day, with the same x as the weekly regressions:", ""]
+    L += ["| Quarter | Study-day interval | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |",
+          "|---|---|---:|---:|---:|---:|"]
+    edges = quarter_edges()
+    origin_q = datetime(WINDOW_START.year, WINDOW_START.month, WINDOW_START.day)
+    for q in A["quarters"]:
+        f = lib.one("A|quarter|%d" % q)
+        vals = [k["mmol"] for k in A["ketones"] if quarter_number(study_x(k, origin_q)) == q]
+        close = "]" if q == 4 else ")"
+        L.append("| %d | [%s, %s%s | %d | %s | %s | %s |" % (q, fmt(edges[q - 1], 1), fmt(edges[q], 1), close, len(vals), fmt(gmean(vals), 3), fmt(f["slope"], 4), fmt_p(f["p_value"])))
+    L.append("")
+    L += ["Check of the additive property for quarters: the %d quarter regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: %s). A quarter edge can fall inside a week, so quarters are fitted from the readings in each quarter rather than by merging whole weeks." % (len(A["quarters"]), "%.1e" % qc["merge_max_abs_diff"]), ""]
     L += ["![Ketone readings and daily geometric means, real meter data](real-meter-ketones.png)", ""]
+    L += time_of_day_lines(c) + [""]
     L += ["## 4. Measured pairs", "", B, "",
           "This record has glucose readings throughout, so GKI and M can be computed from measured pairs. Pairing: each ketone is paired with the nearest glucose not already paired, within 10 minutes; the pair takes the ketone time.", ""]
     L += measured_pairs_section(lib, "A", A) + [""]

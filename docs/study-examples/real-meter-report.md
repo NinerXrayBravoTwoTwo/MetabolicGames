@@ -21,12 +21,14 @@ This report illustrates the per-participant ketone report proposed in [STUDY-SPE
 | Glucose readings kept | 728 |
 | Days with at least one kept reading | 365 of 366 |
 
-| Study period | Ketone readings kept | Glucose readings kept | Days with readings |
-|---|---:|---:|---:|
-| days 0–90 | 204 | 202 | 91 |
-| days 91–181 | 156 | 157 | 91 |
-| days 182–272 | 210 | 213 | 91 |
-| days 273–365 | 153 | 156 | 92 |
+| Quarter | Study-day interval | Ketone readings kept | Glucose readings kept | Days with readings |
+|---|---|---:|---:|---:|
+| 1 | [0.0, 91.5) | 205 | 203 | 92 |
+| 2 | [91.5, 183.0) | 157 | 158 | 91 |
+| 3 | [183.0, 274.5) | 211 | 214 | 92 |
+| 4 | [274.5, 366.0] | 150 | 153 | 91 |
+
+Quarters divide this participant's study span into four equal parts. The span is 366 days, from the start of day 0 to the end of day 365, so each quarter is 91.5 days and the edges are not at midnight. Intervals are half-open, except that the last quarter includes its end.
 
 ## 2. Screening
 
@@ -101,27 +103,98 @@ Trend of ketone against time (x = days from day 0 00:00, recorded clock; y = ket
 
 Trend of ln(ketone) against time: slope -0.001403 per day (95% CI -0.001842 to -0.000965), p = 5.86e-10, about -40.1% per year.
 
-Check of the additive property: the 13 30-day study-period ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: 6.8e-16).
+Check of the additive property: the 53 weekly ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: 5.6e-16).
 
-| Study period | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |
+| Week | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |
 |---|---:|---:|---:|---:|
-| days 0–29 | 80 | 2.034 | -0.0320 | 0.0091 |
-| days 30–59 | 59 | 0.972 | 0.0420 | 0.0015 |
-| days 60–89 | 64 | 1.641 | 0.0242 | 0.0735 |
-| days 90–119 | 49 | 0.989 | 0.0135 | 0.1219 |
-| days 120–149 | 48 | 1.013 | -0.0629 | 9.73e-05 |
-| days 150–179 | 55 | 1.336 | -0.0048 | 0.7178 |
-| days 180–209 | 65 | 1.574 | -0.0376 | 0.0001 |
-| days 210–239 | 66 | 1.548 | 0.0174 | 0.2723 |
-| days 240–269 | 77 | 1.856 | -0.0271 | 0.0871 |
-| days 270–299 | 46 | 0.635 | -0.0105 | 0.1662 |
-| days 300–329 | 40 | 0.716 | -0.0079 | 0.5678 |
-| days 330–359 | 61 | 0.906 | 0.0294 | 0.0019 |
-| days 360–365 | 13 | 1.169 | 0.0425 | 0.5035 |
+| week 01 | 25 | 2.035 | 0.2993 | 0.0001 |
+| week 02 | 21 | 2.771 | -0.2763 | 0.0072 |
+| week 03 | 16 | 2.153 | 0.2075 | 0.0308 |
+| week 04 | 14 | 1.474 | 0.1653 | 0.0690 |
+| week 05 | 13 | 0.548 | -0.1248 | 0.0020 |
+| week 06 | 12 | 0.587 | 0.0703 | 0.2003 |
+| week 07 | 18 | 1.560 | 0.1467 | 0.2718 |
+| week 08 | 14 | 1.340 | -0.1244 | 0.1269 |
+| week 09 | 13 | 0.962 | 0.0047 | 0.9564 |
+| week 10 | 12 | 1.328 | 0.1124 | 0.1465 |
+| week 11 | 14 | 2.449 | -0.0368 | 0.8205 |
+| week 12 | 17 | 1.778 | 0.1073 | 0.2306 |
+| week 13 | 15 | 1.597 | -0.1123 | 0.3589 |
+| week 14 | 11 | 0.885 | -0.0247 | 0.7645 |
+| week 15 | 16 | 0.876 | -0.0848 | 0.0999 |
+| week 16 | 10 | 1.082 | 0.1530 | 0.0699 |
+| week 17 | 10 | 1.232 | -0.1048 | 0.3345 |
+| week 18 | 13 | 1.910 | 0.5026 | 0.0003 |
+| week 19 | 13 | 1.303 | -0.3233 | 0.0055 |
+| week 20 | 8 | 0.521 | -0.0179 | 0.6478 |
+| week 21 | 11 | 0.530 | -0.0144 | 0.6713 |
+| week 22 | 13 | 1.681 | 0.1017 | 0.4411 |
+| week 23 | 16 | 1.597 | 0.0474 | 0.6012 |
+| week 24 | 12 | 0.904 | -0.2057 | 0.0049 |
+| week 25 | 8 | 0.587 | 0.0252 | 0.6322 |
+| week 26 | 15 | 2.113 | -0.0331 | 0.7714 |
+| week 27 | 14 | 2.108 | 0.0627 | 0.3752 |
+| week 28 | 15 | 1.763 | 0.0558 | 0.4982 |
+| week 29 | 14 | 1.641 | -0.1098 | 0.3431 |
+| week 30 | 17 | 1.025 | -0.0074 | 0.8855 |
+| week 31 | 15 | 1.182 | 0.0447 | 0.4093 |
+| week 32 | 14 | 1.408 | 0.2141 | 0.0400 |
+| week 33 | 16 | 2.749 | -0.2168 | 0.2373 |
+| week 34 | 15 | 1.160 | 0.0500 | 0.3098 |
+| week 35 | 22 | 2.559 | 0.2781 | 0.0495 |
+| week 36 | 19 | 1.763 | 0.2986 | 0.0002 |
+| week 37 | 20 | 1.433 | -0.0693 | 0.2706 |
+| week 38 | 16 | 1.460 | 0.3215 | 0.0064 |
+| week 39 | 13 | 1.222 | -0.5064 | 0.0006 |
+| week 40 | 12 | 0.959 | 0.0459 | 0.3173 |
+| week 41 | 11 | 0.546 | -0.0233 | 0.5656 |
+| week 42 | 9 | 0.847 | 0.1067 | 0.4086 |
+| week 43 | 8 | 0.287 | -0.0823 | 0.0388 |
+| week 44 | 11 | 0.814 | 0.0171 | 0.9073 |
+| week 45 | 10 | 0.804 | -0.0400 | 0.6433 |
+| week 46 | 9 | 0.600 | 0.0280 | 0.7319 |
+| week 47 | 8 | 0.697 | -0.0105 | 0.9600 |
+| week 48 | 7 | 0.721 | 0.0566 | 0.1252 |
+| week 49 | 13 | 0.823 | -0.0597 | 0.4695 |
+| week 50 | 18 | 0.765 | 0.0250 | 0.6774 |
+| week 51 | 16 | 0.974 | 0.0127 | 0.9009 |
+| week 52 | 16 | 1.295 | -0.1074 | 0.1469 |
+| week 53 | 5 | 1.403 | -0.1738 | 0.6570 |
 
-Each row covers 30 study-relative days counted from day 0, except the shorter last row. Calendar-month boundaries are not shown, because they would reveal information about the start date.
+Weeks are numbered from 1. Week w covers the half-open interval of absolute study days [7(w − 1), 7w), except that the last week ends at the end of the study span. The x value of every regression is the absolute study day, including the recorded clock time, so merging the weekly regressions reproduces the regression over all readings.
+
+Quarter regressions of ketone on absolute study day, with the same x as the weekly regressions:
+
+| Quarter | Study-day interval | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |
+|---|---|---:|---:|---:|---:|
+| 1 | [0.0, 91.5) | 205 | 1.524 | -0.0065 | 0.0093 |
+| 2 | [91.5, 183.0) | 157 | 1.144 | 0.0063 | 0.0141 |
+| 3 | [183.0, 274.5) | 211 | 1.583 | 0.0005 | 0.8472 |
+| 4 | [274.5, 366.0] | 150 | 0.798 | 0.0053 | 0.0027 |
+
+Check of the additive property for quarters: the 4 quarter regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: 1.1e-15). A quarter edge can fall inside a week, so quarters are fitted from the readings in each quarter rather than by merging whole weeks.
 
 ![Ketone readings and daily geometric means, real meter data](real-meter-ketones.png)
+
+## 3a. Time of day: morning and evening windows
+
+> **Real meter data from one Keto-CTA participant; identity withheld for a blinded comparison, and disclosed by the author on request.**
+
+Descriptive comparison using the windows of Soto-Mota et al.: morning 06:00 to 09:00 and evening 18:00 to 21:00, recorded local clock time, both ends included. No test of the difference is reported. The means and sample standard deviations are from LinearRegression.Pvalues.
+
+| Analyte | Window | n | Arithmetic mean | Geometric mean | Sample SD |
+|---|---|---:|---:|---:|---:|
+| ketone (mmol/L) | morning 06:00-09:00 | 236 | 1.221 | 1.020 | 0.714 |
+| ketone (mmol/L) | evening 18:00-21:00 | 95 | 1.852 | 1.493 | 1.150 |
+| glucose (mmol/L) | morning 06:00-09:00 | 242 | 4.934 | 4.874 | 0.825 |
+| glucose (mmol/L) | evening 18:00-21:00 | 93 | 4.601 | 4.553 | 0.662 |
+
+Ketone: evening arithmetic mean minus morning arithmetic mean = 0.630 mmol/L; evening / morning = 1.516 (51.6%).
+
+Glucose: evening arithmetic mean minus morning arithmetic mean = -0.333 mmol/L; evening / morning = 0.933 (-6.7%).
+
+These are descriptive summaries of one participant's study year. They are not a mixed-effects contrast, and they are not compared with the paper's population estimates by a statistical test.
+
 
 ## 4. Measured pairs
 
