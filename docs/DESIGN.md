@@ -1,6 +1,6 @@
 # MetabolicGames redesign: design note
 
-Status: **draft for Jill's approval**, December 31, 2026. No implementation should start until the math and data rules below are approved. Items marked **Decided** were decided by Jill on December 31, 2026, unless another date is given. Items marked **Proposed** need approval. **Open (Qn)** refers to the list of open questions in section 12.
+Status: **draft for Jill's approval**, December 31, 2026, updated January 1, 2027. No implementation should start until the math and data rules below are approved. Items marked **Decided** were decided by Jill on December 31, 2026, unless another date is given. Items marked **Proposed** need approval. **Open (Qn)** refers to the list of open questions in section 12.
 
 ## 1. Goal and architecture
 
@@ -22,7 +22,7 @@ Each reading has:
 - `reading_type` (glucose or ketone), `reading_value` and `reading_unit`;
 - source and device information.
 
-**Decided (Jill, January 1, 2027): time and calendar days.** Ordering and pairing use the absolute instant (UTC), so a change of UTC offset, including daylight saving, does not change the difference between two readings. For time regressions, $t$ is elapsed time in days from one fixed origin shared by all regressions.
+**Decided (Jill, January 1, 2027): time and calendar days (Q1).** Ordering and pairing use the absolute instant (UTC), so a change of UTC offset, including daylight saving, does not change the difference between two readings. For time regressions, $t$ is elapsed time in days from one fixed origin shared by all regressions.
 
 Calendar days and day buckets use the meter's local wall clock: the local date and time written in `reading_timestamp`, without converting it to another time zone. This matched `raw_date_time` in all 2,275 rows that have one. The attached UTC offset comes from where Jill's phone was; the September 2024 Phoenix readings are real. **Caveat:** the meter has no concept of time zones. If the meter's clock is wrong, the offset cannot correct it (section 3a).
 
@@ -62,6 +62,10 @@ The real risk is mixing the two factors or converting different sources differen
 - from 2022-07-09 through 2022-08-01, inclusive, when she was in Eastern time, keep the earlier copy (**Q14**, decided by Jill on January 1, 2027);
 - elsewhere, keep the later copy.
 
+Jill's readings on 2022-07-08 were taken in Seattle (Pacific time), and those on 2022-08-01 in Charlotte, NC (Eastern time).
+
+**General rule for shifted copies. Decided (Jill, January 1, 2027).** Location is never needed as data. The duplicate copies have identical values and differ only in clock time, so choosing which copy to keep only fixes the clock time (section 6a). When the time zone is known, keep the copy consistent with it; when it is unknown, keep the earlier copy and flag it. This is the same rule as in [STUDY-SPEC.md](STUDY-SPEC.md), section 5.
+
 Deletion here means recording the removed copy's `reading_id` and the reason in `data/exclusions.txt`, leaving the raw export unchanged (proposed in the cleanup section below).
 
 **Daylight-saving spring-forward glitch.** On spring-forward mornings, the phone resets the meter clock and then refuses uploads that it considers to be from the future. Observed signatures:
@@ -94,7 +98,7 @@ Data from Jill's export:
 - 4,208 ketones; 4,052 have a glucose within 60 s; 3,982 exclusive pairs at 60 s.
 - 1,470 of those pairs are exactly 60 s apart, and 27 ketones are 61 s from a glucose.
 
-**Decided (Jill, January 1, 2027): pairing window and rule.** Each ketone pairs with the nearest-in-time glucose that is not already paired, within $W = 10$ minutes (600 s). Jill chose this wider window because a test can need repeating: failed strips, blood applied to the strip too early, water drops, dropped strips, or too little blood.
+**Decided (Jill, January 1, 2027): pairing window and rule (Q4).** Each ketone pairs with the nearest-in-time glucose that is not already paired, within $W = 10$ minutes (600 s). Jill chose this wider window because a test can need repeating: failed strips, blood applied to the strip too early, water drops, dropped strips, or too little blood.
 
 In Jill's raw export, 4,121 of 4,208 ketones have a glucose within 10 minutes, counting without exclusivity. Recomputed from the same export at 10 minutes:
 - exclusive, nearest pairs first across all candidates: **4,056** pairs;
@@ -110,7 +114,7 @@ Both exclusive counts use the raw export before exclusions, as the earlier 60 s 
 
 For either option, break equal-distance ties by earlier ketone time, then earlier glucose time, then `reading_id`, so the result does not depend on file order. Neither greedy option always gives the largest possible number of pairs.
 
-**Pair time. Decided (Jill, January 1, 2027).** A pair takes the ketone reading's time, $t_K$, emulating the Keto-Mojo app. This places the pair in a day or bucket and in time regressions. Verified with Jill's tests:
+**Pair time. Decided (Jill, January 1, 2027) (Q6).** A pair takes the ketone reading's time, $t_K$, emulating the Keto-Mojo app. This places the pair in a day or bucket and in time regressions. Verified with Jill's tests:
 - January 1, 2027, glucose first: BG 01:53 and BK 01:54; the app showed GKI at 01:54.
 - January 1, 2027, glucose first: BG 12:42 and BK 12:43; the app showed GKI at 12:43.
 - December 31, 2026, ketone first: BK 11:53 and BG 11:54; the app showed GKI at 11:53. This rules out using the later of the two times.
@@ -138,11 +142,28 @@ Unpaired ketones and glucose readings: an unpaired reading still counts in its o
 
 The library returns NaN for p-values, standard errors and intervals when $n < 3$, when any value is non-finite, or when all $x$ are equal ([MATH.md, Invalid results](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md)). Reports print those as undefined, not as zero.
 
-**Proposed axis convention:** $x = t$ in days and $y$ = the measured quantity, so the slope is change per day. The 2022 code used the opposite axes. Other bucket lengths and alignment are **Open (Q8)**. Coarser scales merge exactly only if the coarser buckets are unions of finer ones.
+**Decided (Jill, January 1, 2027): numbered weekly bins, 28-day periods and quarters (Q8).**
+- The base unit is the numbered week, seven days counted from a fixed origin. Weeks are numbered 1, 2, 3, and so on.
+- Coarser regressions are merged from the bin sums with `Regression.Merge` (section 7). A 28-day period is formed by merging four weekly bins.
+- The $x$ value of every bin is always the absolute day counted from the same fixed origin, never the day within the bin. Therefore merging the bins gives the same regression as fitting all of their readings directly.
+- Quarters divide the total span into four equal parts. A quarter lasts one quarter of the span, and its edges can fall at fractional days rather than at midnight. This matches Jill's original app.
+- Any leftover days that do not fill a week or a 28-day period form a small final bucket.
+
+**Consequence of unequal edges.** A quarter edge can fall inside a week. Quarters therefore use their own sums, formed from the readings that fall in each quarter, or combine whole weeks with the parts of the weeks that a quarter edge cuts. Those parts must be disjoint, and all of them use the same $x$. Coarser scales merge exactly only if the coarser buckets are unions of the finer ones. The bins used for the study are in [STUDY-SPEC.md](STUDY-SPEC.md), section 8.1.
+
+**Axis convention.** **Decided (Jill, January 1, 2027):** $x = t$, the absolute day (above). **Proposed:** $y$ = the measured quantity, so the slope is change per day. The 2022 code used the opposite axes. Remaining details of the buckets are **Open (Q8)**.
 
 Merging a whole day from finer elapsed-time buckets is exact only if those finer buckets do not cross local midnight.
 
 Series kept separately: meter glucose, ketones, and, for paired readings, GKI and M; CGM later.
+
+## 6a. Time of day
+
+**Decided (Jill, January 1, 2027).** Time of day matters, because blood β-hydroxybutyrate (BHB, the ketone measured by the meter) has a circadian rhythm. Soto-Mota et al. (2026) analysed 11,858,248 capillary blood BHB readings from 140,024 Keto-Mojo users. Hourly mean BHB was lowest at about 09:00, and their fitted 24-hour curve peaked at about 19:15 local time. Within the same users, evening readings (18:00–21:00) were about 15% higher than morning readings (06:00–09:00). Glucose moved in the opposite direction.
+
+- Every retained reading records its local clock time, the meter's wall-clock time (section 2).
+- Comparisons that depend on the level of ketone or glucose compare readings taken at like times of day.
+- An adjustment for time of day, for example the cosinor fit used by Soto-Mota et al., waits on the library's proposed `MultipleRegression` and `Cosinor`. These are described in the [library design note for multiple regression and cosinor](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/design-multiple-regression-cosinor.md), which Jill merged on January 1, 2027. That note is a design only; the current library, version 2.4.1, fits one predictor. No adjustment is applied until the library provides it (**Q16**).
 
 ## 7. Regressions and the additive property
 
@@ -253,7 +274,7 @@ These agree with Jill's anchors. On the raw scale, 4 → 3 and 0.4 → 0.3 are d
 
 ### Daily and bucket summaries
 
-**Decided (Jill, January 1, 2027).** For the $n$ valid pairs in a day or bucket:
+**Decided (Jill, January 1, 2027) (Q12).** For the $n$ valid pairs in a day or bucket:
 - report the mean of the per-pair values, $\bar M = \frac1n\sum_i M_i$;
 - report daily BG, BK and GKI as geometric means over the **same pairs**, $\text{GM}(z) = \left(\prod_{i=1}^{n} z_i\right)^{1/n} = \exp\left(\frac1n\sum_i \ln z_i\right)$;
 - report $n$ and the spread of M;
@@ -299,7 +320,7 @@ Checked against the published 2.4.1 package. **No required statistic is missing*
 Convenience gaps, none of which blocks this design:
 1. `Merge` always returns a base `Regression`. To get p-values or intervals from a merged `Regression`, the caller must rebuild a `RegressionPvalue`, for example with `FromSums`, which loses the precision of the centred moments, or retain the original points. A conversion from an existing `Regression` to `RegressionPvalue` that keeps the centred state would avoid this.
 2. `Merge` does not reject different curve transforms. Its documentation says the result would be meaningless; a test merge of a linear and a power fit succeeded without an error. The core must only merge matching series.
-3. Future: merging two-predictor regressions (section 13).
+3. Future: multiple regression and cosinor fits for time-of-day adjustment (section 6a). Jill asked the library maintainer about these on January 1, 2027; they are designed but not implemented ([library design note for multiple regression and cosinor](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/design-multiple-regression-cosinor.md)).
 
 Any library request goes to the library maintainer only with Jill's approval.
 
@@ -313,7 +334,7 @@ Automated tests use synthetic data only. Real meter data stays out of the reposi
 4. **Validity:** boundary tests for glucose 0, a small positive glucose, 999.9 and 1000 mg/dL (and the mmol/L equivalent), ketone 0 and a small positive ketone. Exclusion file with comments, header and listed ids. Excluded readings never enter pairing or regressions.
 5. **Pairing:** exact window boundaries at 600 s and just beyond; conflicts over one glucose; ties; independence from input order; timestamps across a daylight-saving change; and each reading used at most once. A pair uses the ketone's time both when glucose came first and when ketone came first, including a pair that crosses local midnight, and retains both original times and the gap. Once Q7 is decided, a duplicate test covers that rule.
 6. **Buckets:** readings exactly on a boundary go to the later bucket; a gap produces a missing bucket with N = 0; buckets with 1 and 2 readings report undefined values as specified. Meter and CGM series remain separate. Daily buckets follow the local wall clock for readings in different UTC offsets, including travel and both daylight-saving transitions, while ordering and pairing still use absolute instants. A daily summary is labelled "mean of the day's readings".
-7. **Split-and-merge**, replacing `StatAddStat`: use the six-point example and a larger synthetic set. Split into disjoint parts, including a one-point part and an empty part, merge, and compare all six sums, min/max, means, slope, intercept, $r$ and $R^2$ with the whole data set, within floating-point tolerance. Merging must not change the input objects.
+7. **Split-and-merge**, replacing `StatAddStat`: use the six-point example and a larger synthetic set. Split into disjoint parts, including a one-point part and an empty part, merge, and compare all six sums, min/max, means, slope, intercept, $r$ and $R^2$ with the whole data set, within floating-point tolerance. Merging must not change the input objects. Merge numbered weekly bins into 28-day periods and into the whole span, including a shorter final bucket, and compare with a direct fit; do the same for four quarters whose edges fall at fractional days and cut across weeks.
 8. **Ketone estimation:** a synthetic data set where ketones fall as glucose rises gives $b < 0$; the estimate and both intervals match a fixed reference calculation; the prediction interval contains the mean-response interval; estimates are flagged and do not change any measured regression. Validation tests show that a held-out later reading does not affect the fit that predicts it. The same split-and-merge test covers the power fit.
 9. **M:** each anchor in section 9, the halving property, agreement between the two formulas for M, the two-pair example showing that the mean of M differs from M of the means, and the constant shift caused by changing the anchor. Check the quantization steps in section 9. Reproduce the January 1, 2027 worked example and check $\text{GM}(G)/\text{GM}(K) = \text{GM}(\text{GKI})$ and $\bar M = -10\log_{10}(\text{GM}(\text{GKI})/A)$ at full precision, also after merging two days. Check that rounding happens only for display.
 10. **Data quality:** synthetic copies shifted by exactly 3 hours and by other whole hours; manual copies of device readings; near-identical repeats. Flags do not remove readings automatically. Applying the exclusion file to the same raw input twice gives the same cleaned dataset.
@@ -321,26 +342,30 @@ Automated tests use synthetic data only. Real meter data stays out of the reposi
 
 ## 12. Open questions for Jill
 
-Question numbers are unchanged from the previous draft so that references to them remain valid. Q1 (section 2), Q6 (section 5) and Q12 (section 9) are closed. The main part of Q4 (the pairing window) is closed; only the boundary detail remains.
+Question numbers are unchanged from earlier drafts so that references to them remain valid. Q1 (section 2), Q6 (section 5), Q12 (section 9) and Q14 (section 3a) are closed. The main parts of Q4 (the 10-minute pairing window) and Q8 (the bin sizes) are closed; only the details below remain.
 
 - **Q2.** What should happen to malformed records, unknown units or reading types, and negative values? Proposed: stop on a malformed file structure; report and skip individual bad readings. Also, should an exclusion id that is not found in the input produce a warning? **Cleanup:** approve the method for the one-time historical cleanup and subsequent merging of new downloads by `reading_id` (section 3a).
 - **Q3.** Should manually entered readings be treated like device readings?
 - **Q4.** Is the decided 10-minute pairing window symmetric and inclusive, as proposed?
 - **Q5.** When two ketones compete for one glucose, use nearest pairs first across all candidates, or take ketones in time order? Approve the tie-break, or prefer maximum matching?
 - **Q7.** De-duplicate the near-identical repeated records? If yes, by what rule, and which record is kept?
-- **Q8.** Which bucket lengths and alignment beyond calendar days? Keep the 2022 fractions of a year, or use calendar weeks and months?
+- **Q8.** What total span is divided into quarters, and where does week 1 start for data with no fixed study start? Approve the half-open bucket boundaries and the $y$ axis convention proposed in section 6.
 - **Q9.** Variance and spread for reports: sample $N-1$ (recommended) or population $N$?
 - **Q10.** Approve 95% intervals, and decide how to handle extrapolated estimates and estimates or interval bounds ≤ 0.
 - **Q11.** Validation split: which earlier data fit the model, and which earlier glucose predicts each later same-day ketone?
 - **Q13.** Does the new validity rule completely replace the 2022 glucose filters, as proposed in section 3?
-- **Q14. Decided (Jill, January 1, 2027).** Eastern time from 2022-07-09 through 2022-08-01, inclusive: keep the earlier copy. Elsewhere, keep the later copy. Her readings on 2022-07-08 were taken in Seattle (Pacific time), and those on 2022-08-01 in Charlotte, NC (Eastern time).
 - **Q15.** Confirm that the daily BG and BK geometric means that accompany GKI and M use only the same valid pairs, with unpaired readings reported in separate series.
+- **Q16.** How should readings be adjusted for time of day, once the library provides multiple regression or a cosinor fit (section 6a)?
+- **Q17.** After experimenting on real data, is $M = -10\log_{10}(\text{GKI}/A)$ the final logarithmic metric (section 9)?
+- **Q18.** Which sections of Kutner, Nachtsheim and Neter (2004) should be cited for the summed-squares method in section 7 and the intervals in section 8?
+
+Deferred: the graph viewer is to be specified after the core and console app run (section 13).
 
 ## 13. Out of scope for now
 
 - Graph viewer, to be specified after the core and console app run. Recorded idea (Jill, December 31, 2026): BG in mmol/L and BK share the left axis. M goes on the right axis, with an adjustable offset and scale; Jill's starting point is M = 0 aligned with BK 2.0 mmol/L. The page must state that this alignment is a display choice, not a fitted relationship.
 - Phone app.
-- Multiple regression. For two predictors, the sums $N$, $\Sigma x_1$, $\Sigma x_2$, $\Sigma y$, $\Sigma x_1^2$, $\Sigma x_2^2$, $\Sigma x_1 x_2$, $\Sigma x_1 y$, $\Sigma x_2 y$ and $\Sigma y^2$ also add across disjoint data sets. This is a possible future library item. Kutner, Nachtsheim and Neter (2004), §6.9, gives a two-predictor example.
+- Multiple regression. For two predictors, the sums $N$, $\Sigma x_1$, $\Sigma x_2$, $\Sigma y$, $\Sigma x_1^2$, $\Sigma x_2^2$, $\Sigma x_1 x_2$, $\Sigma x_1 y$, $\Sigma x_2 y$ and $\Sigma y^2$ also add across disjoint data sets. This is designed in the [library design note for multiple regression and cosinor](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/design-multiple-regression-cosinor.md) but not yet implemented (section 6a). Kutner, Nachtsheim and Neter (2004), §6.9, gives a two-predictor example.
 
 ## References
 
@@ -350,3 +375,4 @@ Question numbers are unchanged from the previous draft so that references to the
 - Texas Instruments (1977). *Personal Programming* and *Applied Statistics*, TI-58/59 documentation, cited by [linear-regression-pvalues MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md).
 - LinearRegression.Pvalues: [docs/MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md), [docs/API-MAP.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/API-MAP.md), [docs/academic-references.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/academic-references.md).
 - Data rule source for this project: [data/exclusions.txt](../data/exclusions.txt).
+- Soto-Mota, A., Boëthius, S., Deloudi, S., Fante, C., Spritzler, F., and Greenow, D. (2026). Morning trough, evening peak: 11.8 million measurements reveal a circadian rhythm of blood β-hydroxybutyrate and its inverse coupling with glucose. *Nutrition & Metabolism*. Article in Press. Received 13 April 2026; accepted 4 November 2026. [doi:10.1186/s12986-026-01245-7](https://doi.org/10.1186/s12986-026-01245-7).
