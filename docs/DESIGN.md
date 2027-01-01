@@ -59,8 +59,8 @@ The real risk is mixing the two factors or converting different sources differen
 ### 3a. Data-quality findings and rules
 
 **Shifted copies. Decided (Jill, December 31, 2026).** In Jill's export, 621 readings are duplicated exactly 3 hours later, with the same type, value and meter, between January 8, 2021 and August 1, 2022. Every reading from March 10 to August 1, 2022 is affected. Keto-Mojo's app also shows both copies, so the corruption is on the server side. Jill's rule is to delete the out-of-zone copy:
-- while she was in Pacific time, keep the later copy;
-- while she was in South Carolina (most of July 2022; exact dates pending from Jill, **Q14**), keep the earlier copy.
+- from 2022-07-09 through 2022-08-01, inclusive, when she was in Eastern time, keep the earlier copy (**Q14**, decided by Jill on January 1, 2027);
+- elsewhere, keep the later copy.
 
 Deletion here means recording the removed copy's `reading_id` and the reason in `data/exclusions.txt`, leaving the raw export unchanged (proposed in the cleanup section below).
 
@@ -333,7 +333,7 @@ Question numbers are unchanged from the previous draft so that references to the
 - **Q10.** Approve 95% intervals, and decide how to handle extrapolated estimates and estimates or interval bounds ≤ 0.
 - **Q11.** Validation split: which earlier data fit the model, and which earlier glucose predicts each later same-day ketone?
 - **Q13.** Does the new validity rule completely replace the 2022 glucose filters, as proposed in section 3?
-- **Q14.** What were Jill's exact arrival and departure dates for South Carolina in July 2022?
+- **Q14. Decided (Jill, January 1, 2027).** Eastern time from 2022-07-09 through 2022-08-01, inclusive: keep the earlier copy. Elsewhere, keep the later copy. Her readings on 2022-07-08 were taken in Seattle (Pacific time), and those on 2022-08-01 in Charlotte, NC (Eastern time).
 - **Q15.** Confirm that the daily BG and BK geometric means that accompany GKI and M use only the same valid pairs, with unpaired readings reported in separate series.
 
 ## 13. Out of scope for now
