@@ -1,12 +1,14 @@
 # MetabolicGames redesign: design note
 
-Status: **draft for Jill's approval**, December 31, 2026. No implementation should start until the math and data rules below are approved. Items marked **Decided** were decided by Jill on December 31, 2026. Items marked **Proposed** need approval. **Open (Qn)** refers to the list of open questions in section 12.
+Status: **draft for Jill's approval**, December 31, 2026. No implementation should start until the math and data rules below are approved. Items marked **Decided** were decided by Jill on December 31, 2026, unless another date is given. Items marked **Proposed** need approval. **Open (Qn)** refers to the list of open questions in section 12.
 
 ## 1. Goal and architecture
 
 **Decided.** The software is meant to be used by many people, possibly as a phone app later. A platform-neutral .NET 10 core library parses, validates, pairs and buckets readings and computes regressions and metrics. A console app uses the core now. All readings enter through one input-source interface, so that Keto-Mojo's live download can be added later; that download has not been researched.
 
 Flow: input source → parse → convert units → validate and exclude → pair glucose with ketones → bucket each separate series and the paired metrics → compute coarser scales by merging → write reports.
+
+**Decided (Jill, January 1, 2027): precision.** Keep full precision throughout parsing, conversion, calculation and storage. Round only when displaying a value. Do not truncate displayed values in the way the Keto-Mojo app truncates GKI (section 9).
 
 All regressions and statistics come from **LinearRegression.Pvalues** (currently 2.4.1). The core defines derived quantities such as GKI and M for individual pairs, but does not implement its own regression, variance or interval formulas. Formulas below are specifications and are checked against the library.
 
@@ -20,7 +22,9 @@ Each reading has:
 - `reading_type` (glucose or ketone), `reading_value` and `reading_unit`;
 - source and device information.
 
-Time differences use absolute instants (UTC), so a change of UTC offset, including daylight saving, does not change the difference between two readings. Time $t$ is measured in days from one fixed origin shared by all regressions. How to define a calendar day is **Open (Q1)**.
+**Decided (Jill, January 1, 2027): time and calendar days.** Ordering and pairing use the absolute instant (UTC), so a change of UTC offset, including daylight saving, does not change the difference between two readings. For time regressions, $t$ is elapsed time in days from one fixed origin shared by all regressions.
+
+Calendar days and day buckets use the meter's local wall clock: the local date and time written in `reading_timestamp`, without converting it to another time zone. This matched `raw_date_time` in all 2,275 rows that have one. The attached UTC offset comes from where Jill's phone was; the September 2024 Phoenix readings are real. **Caveat:** the meter has no concept of time zones. If the meter's clock is wrong, the offset cannot correct it (section 3a).
 
 **Decided: units.** All math uses mmol/L. Glucose in mg/dL is converted once, at input:
 
@@ -34,7 +38,7 @@ Effect of the old divisor 18: let $c = 18.016/18 \approx 1.000889$. Then $G_{18}
 - The slope of glucose against time, and any other slope with glucose as the response, is multiplied by $c$.
 - The slope of another variable regressed on glucose is divided by $c$.
 - In both cases $r$, $R^2$, $t$ and the p-value are unchanged, because a positive constant rescaling of either axis rescales the corresponding standard error by the same factor as the slope.
-- GKI using 18 is multiplied by $c$, and M changes by the same additive amount for every pair, $-10\log_{10} c \approx -0.00386$.
+- GKI using 18 is multiplied by $c$, and M changes by the same additive amount for every pair, $-10\log_{10} c \approx -0.00386$, independent of the anchor $A$.
 
 The real risk is mixing the two factors or converting different sources differently.
 
@@ -52,6 +56,28 @@ The real risk is mixing the two factors or converting different sources differen
 - The 2022 filters (CGM below 35 mg/dL; blood glucose below 35 or at or above 220 mg/dL) are removed (**Q13**).
 - Unparseable values, unknown units, negative values and unsupported reading types are reported and not silently dropped (**Q2**).
 
+### 3a. Data-quality findings and rules
+
+**Shifted copies. Decided (Jill, December 31, 2026).** In Jill's export, 621 readings are duplicated exactly 3 hours later, with the same type, value and meter, between January 8, 2021 and August 1, 2022. Every reading from March 10 to August 1, 2022 is affected. Keto-Mojo's app also shows both copies, so the corruption is on the server side. Jill's rule is to delete the out-of-zone copy:
+- while she was in Pacific time, keep the later copy;
+- while she was in South Carolina (most of July 2022; exact dates pending from Jill, **Q14**), keep the earlier copy.
+
+Deletion here means recording the removed copy's `reading_id` and the reason in `data/exclusions.txt`, leaving the raw export unchanged (proposed in the cleanup section below).
+
+**Daylight-saving spring-forward glitch.** On spring-forward mornings, the phone resets the meter clock and then refuses uploads that it considers to be from the future. Observed signatures:
+- March 14, 2021: a missing morning reading.
+- March 13, 2022: three manual copies of a device reading.
+- Jill now waits an hour before uploading, which leaves those readings stamped an hour off.
+
+These readings are flagged for review; no automatic time correction is applied.
+
+**Automatic detection. Decided (Jill, January 1, 2027).** Automatically flag the following for review. A flag alone does not remove a reading.
+1. Manual entries that duplicate a device reading.
+2. Exact copies shifted by a whole number of hours $N$, with the same type, value and meter.
+3. Near-identical repeats, such as the 93 repeats described in section 5 (92 of them in 2025), which remain **Open (Q7)**.
+
+**Cleanup approach. Open (Q2).** Jill leans toward a one-time cleanup of her history, followed by merging new downloads by `reading_id`. New rows would then receive only the validity checks and the review flags. She likes two outcomes: freeze the cleaned history and ship, and provide a cleaning tool that other Keto-Mojo users can run. **Proposed:** cleaned dataset = raw export minus `data/exclusions.txt`. This is a recorded, reproducible step that can later become that tool. The method is still open.
+
 ## 4. Sources
 
 **Decided.** Meter blood glucose and future CGM glucose are separate series. They are never merged automatically. Jill currently has no CGM data.
@@ -68,26 +94,40 @@ Data from Jill's export:
 - 4,208 ketones; 4,052 have a glucose within 60 s; 3,982 exclusive pairs at 60 s.
 - 1,470 of those pairs are exactly 60 s apart, and 27 ketones are 61 s from a glucose.
 
-**Open (Q4):** $W$, 60 s or about 120 s. **Proposed:** the window is symmetric and inclusive, $|t_K - t_G| \le W$.
+**Decided (Jill, January 1, 2027): pairing window and rule.** Each ketone pairs with the nearest-in-time glucose that is not already paired, within $W = 10$ minutes (600 s). Jill chose this wider window because a test can need repeating: failed strips, blood applied to the strip too early, water drops, dropped strips, or too little blood.
 
-**Proposed algorithm**, based on the earlier 60 s analysis, with a tie-break that makes it deterministic:
-1. List all candidate pairs with distance at most $W$.
-2. Order them by distance, smallest first. Break ties by earlier ketone time, then earlier glucose time, then `reading_id`, so the result does not depend on file order (**Q5**).
-3. Take each candidate whose ketone and glucose are both still unused.
+In Jill's raw export, 4,121 of 4,208 ketones have a glucose within 10 minutes, counting without exclusivity. Recomputed from the same export at 10 minutes:
+- exclusive, nearest pairs first across all candidates: **4,056** pairs;
+- exclusive, taking ketones in chronological order and giving each the nearest unused glucose: **4,056** pairs, of which 3,981 are the same ketone–glucose combinations as in the first method.
 
-This greedy rule does not always give the largest possible number of pairs. A maximum matching could pair more readings in rare conflict cases (**Q5**).
+Both exclusive counts use the raw export before exclusions, as the earlier 60 s counts did. After applying the validity rules and `data/exclusions.txt`, both give 4,053 pairs.
 
-An unpaired ketone or glucose still counts in its own time series. It does not produce a GKI or M value.
+**Proposed:** the window is symmetric and inclusive, $|t_K - t_G| \le 600$ s (**Q4**).
 
-**Pair time (proposed):** $t_K$, the ketone's timestamp, places the pair in a bucket and in time regressions (**Q6**).
+**Proposed algorithm** (**Q5**). Jill's rule does not yet say what happens when two ketones compete for one glucose. Two deterministic options:
+1. **Nearest pairs first:** list all candidate pairs within the window, order them by increasing distance, and take each pair whose ketone and glucose are both unused. This is the method used for the earlier 60 s counts.
+2. **Ketones in time order:** take ketones in chronological order and give each one the nearest glucose that is still unused.
 
-**Duplicates.** Jill's export contains 93 exact repeat pairs within 10 s, 92 of them in 2025. Whether to de-duplicate them is **Open (Q7)**. De-duplication, if chosen, happens before pairing. Until then, the import reports how many such repeats it found.
+For either option, break equal-distance ties by earlier ketone time, then earlier glucose time, then `reading_id`, so the result does not depend on file order. Neither greedy option always gives the largest possible number of pairs.
+
+**Pair time. Decided (Jill, January 1, 2027).** A pair takes the ketone reading's time, $t_K$, emulating the Keto-Mojo app. This places the pair in a day or bucket and in time regressions. Verified with Jill's tests:
+- January 1, 2027, glucose first: BG 01:53 and BK 01:54; the app showed GKI at 01:54.
+- January 1, 2027, glucose first: BG 12:42 and BK 12:43; the app showed GKI at 12:43.
+- December 31, 2026, ketone first: BK 11:53 and BG 11:54; the app showed GKI at 11:53. This rules out using the later of the two times.
+
+Keep both original timestamps and the gap $t_K - t_G$ with each pair.
+
+**Duplicates.** Jill's export contains 93 exact repeat pairs within 10 s, 92 of them in 2025. These are flagged for review (section 3a). Whether to de-duplicate them is **Open (Q7)**. De-duplication, if chosen, happens before pairing.
+
+Unpaired ketones and glucose readings: an unpaired reading still counts in its own time series, but does not produce a GKI or M value.
 
 ## 6. Time buckets, no interpolation
 
 **Decided.** There is no interpolation. The old neighbour-merge interpolation is removed ([issue #4](https://github.com/NinerXrayBravoTwoTwo/MetabolicGames/issues/4)). An empty bucket is reported as missing.
 
-**Proposed.** Buckets are half-open intervals $[t_0 + k\,h,\; t_0 + (k+1)\,h)$, so each reading falls into exactly one bucket. Time is counted in elapsed days. Every series gets every bucket between the first and last reading, including empty ones.
+**Decided (Jill, January 1, 2027):** a daily bucket is the local calendar day of the meter's wall clock (section 2). For a pair, use the ketone's time (section 5).
+
+**Proposed.** Other buckets of elapsed time are half-open intervals $[t_0 + k\,h,\; t_0 + (k+1)\,h)$, so each reading falls into exactly one bucket. Daily buckets are local calendar days and therefore last 23 or 25 elapsed hours on daylight-saving transition days. Every series gets every bucket between the first and last reading, including empty ones.
 
 | Readings in a bucket | Report |
 |---|---|
@@ -98,7 +138,9 @@ An unpaired ketone or glucose still counts in its own time series. It does not p
 
 The library returns NaN for p-values, standard errors and intervals when $n < 3$, when any value is non-finite, or when all $x$ are equal ([MATH.md, Invalid results](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md)). Reports print those as undefined, not as zero.
 
-**Proposed axis convention:** $x = t$ in days and $y$ = the measured quantity, so the slope is change per day. The 2022 code used the opposite axes. Bucket lengths and alignment are **Open (Q8)**. Coarser scales merge exactly only if the coarser buckets are unions of finer ones.
+**Proposed axis convention:** $x = t$ in days and $y$ = the measured quantity, so the slope is change per day. The 2022 code used the opposite axes. Other bucket lengths and alignment are **Open (Q8)**. Coarser scales merge exactly only if the coarser buckets are unions of finer ones.
+
+Merging a whole day from finer elapsed-time buckets is exact only if those finer buckets do not cross local midnight.
 
 Series kept separately: meter glucose, ketones, and, for paired readings, GKI and M; CGM later.
 
@@ -191,11 +233,13 @@ For each valid pair, in mmol/L, $\text{GKI} = G/K$ (Meidenbauer et al. 2015).
 **Jill's leading candidate, still experimental** ("not decided mathematically yet"):
 
 $$
-M = -10\,\log_{10}\!\left(\frac{\text{GKI}}{4}\right)
-= 10\left(\log_{10} 4 + \log_{10} K - \log_{10} G\right)
+M = -10\,\log_{10}\!\left(\frac{\text{GKI}}{A}\right)
+= 10\left(\log_{10} A + \log_{10} K - \log_{10} G\right)
 $$
 
-The sign is inverted deliberately so that higher is better. $M = 0$ at GKI 4, and for positive values GKI ≤ 4 if and only if M ≥ 0. Halving GKI adds $10\log_{10} 2 \approx 3.0103$. M needs $G > 0$ and $K > 0$, which the validity rules provide.
+**Decided (Jill, January 1, 2027):** the anchor $A$ is a named parameter, with default $A = 4$ ($A > 0$). GKI 4 is a convention used here as a reference point, not an established clinical cut-off. Reports state which anchor was used. Changing from $A$ to $A'$ adds the same constant $10\log_{10}(A'/A)$ to every M value. All values below use $A = 4$.
+
+The sign is inverted deliberately so that higher is better. $M = 0$ at GKI $= A$; with the default, $M = 0$ at GKI 4, and for positive values GKI ≤ 4 if and only if M ≥ 0. Halving GKI adds $10\log_{10} 2 \approx 3.0103$. M needs $G > 0$ and $K > 0$, which the validity rules provide.
 
 | GKI | 8 | 4 | 2 | 1 | 0.4 | 0.3 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -203,9 +247,46 @@ The sign is inverted deliberately so that higher is better. $M = 0$ at GKI 4, an
 
 These agree with Jill's anchors. On the raw scale, 4 → 3 and 0.4 → 0.3 are differences of 1 and 0.1, although both change GKI by the same factor 4/3. Both change M by 1.2494.
 
-**Aggregation.** M is linear in $\log G$ and $\log K$. If each pair contributes its own $M_i$, the bucket mean is $\Sigma M_i/N$, and regressions of $M_i$ against time merge additively like any other regression. Equivalently, $10(\log_{10}4 + \overline{\log_{10}K} - \overline{\log_{10}G})$. An M computed from the average GKI of a bucket, or from the ratio of average glucose to average ketones, is generally different. For example, $(G,K) = (5,1)$ and $(5,2)$ give M = −0.9691 and 2.0412, mean 0.5360; the averages (5, 1.5) give M = 0.7918.
+**Meter resolution.** The meter reports ketones in steps of 0.1 mmol/L and glucose in steps of 1 mg/dL. At a fixed glucose, changing ketones from 0.1 to 0.2 mmol/L changes M by $10\log_{10} 2 \approx 3.0103$; from 0.2 to 0.3 changes it by $10\log_{10}(3/2) \approx 1.7609$. By comparison, glucose from 86 to 87 mg/dL changes M by $-10\log_{10}(87/86) \approx -0.0502$. M values based on low ketone readings therefore need caution. Exactly zero ketones remain excluded (section 3).
 
-**Open (Q12):** which bucket summary to report. **Recommendation:** compute M for each pair and report the mean of those values, because it merges additively and counts every pair consistently.
+**Aggregation.** M is linear in $\log G$ and $\log K$. If each pair contributes its own $M_i$, the bucket mean is $\Sigma M_i/N$, and regressions of $M_i$ against time merge additively like any other regression. Equivalently, $10(\log_{10}A + \overline{\log_{10}K} - \overline{\log_{10}G})$. An M computed from the average GKI of a bucket, or from the ratio of average glucose to average ketones, is generally different. For example, $(G,K) = (5,1)$ and $(5,2)$ give M = −0.9691 and 2.0412, mean 0.5360; the averages (5, 1.5) give M = 0.7918.
+
+### Daily and bucket summaries
+
+**Decided (Jill, January 1, 2027).** For the $n$ valid pairs in a day or bucket:
+- report the mean of the per-pair values, $\bar M = \frac1n\sum_i M_i$;
+- report daily BG, BK and GKI as geometric means over the **same pairs**, $\text{GM}(z) = \left(\prod_{i=1}^{n} z_i\right)^{1/n} = \exp\left(\frac1n\sum_i \ln z_i\right)$;
+- report $n$ and the spread of M;
+- label a daily result **"mean of the day's readings"**. It is not a 24-hour average.
+
+These agree exactly:
+
+$$
+\bar M = -10\log_{10}\!\left(\frac{\text{GM}(\text{GKI})}{A}\right),\qquad
+\frac{\text{GM}(G)}{\text{GM}(K)} = \text{GM}\!\left(\frac{G}{K}\right) = \text{GM}(\text{GKI}),\qquad
+\text{GM}(\text{GKI}) = A\,10^{-\bar M/10}.
+$$
+
+The identity requires the same set of pairs for BG and BK. **Proposed:** the consistent summary uses only valid pairs; unpaired BG and BK readings remain available in their separate time series, which can also report geometric means over all of their own valid readings, labelled separately (**Q15**). The spread of M is the standard deviation from the library; sample or population follows **Q9**. An empty day reports missing.
+
+Sums of logarithms are additive across disjoint days, so longer periods are formed by merging those sums and then converting back, not by averaging daily geometric means. **Proposed:** accumulate M with the library, and accumulate $G$ and $K$ with `CurveFit.Exponential`, which stores $\ln y$, then convert $\exp(\bar y)$ back to a geometric mean.
+
+**Worked example (January 1, 2027).** Glucose in mg/dL as reported by the meter; all calculations convert to mmol/L with 18.016.
+
+| Pair | BG (mg/dL) | BK (mmol/L) | GKI | M |
+|---|---:|---:|---:|---:|
+| 1 | 86 | 2.6 | $86/18.016/2.6 = 1.835975$ | $+3.381933$ |
+| 2 | 92 | 1.5 | $92/18.016/1.5 = 3.404381$ | $+0.700218$ |
+
+Displayed: first pair GKI 1.836, M +3.38; second pair GKI 3.404, M +0.70.
+- $n = 2$. Mean M $= 2.041075$, displayed **+2.04**.
+- GM GKI $= \sqrt{1.835975 \times 3.404381} = 2.500072$, displayed **2.50**.
+- GM BG $= \sqrt{86 \times 92} = 88.9494$ mg/dL, displayed **88.95 mg/dL**.
+- GM BK $= \sqrt{2.6 \times 1.5} = 1.97484$, displayed **1.975**.
+- Check: GM BG divided by 18.016 and by GM BK equals 2.500072 at full precision. With the displayed numbers, $88.95/18.016/1.975 = 2.4999$, also 2.50.
+- Spread of M: sample standard deviation 1.8963; population standard deviation 1.3409.
+
+**Contrast with the Keto-Mojo app.** The app showed BG 89, BK 2.0 and GKI 2.6. Its GKI 2.6 is the arithmetic mean of the per-pair GKIs, $(1.835975 + 3.404381)/2 = 2.620178$, truncated to one decimal. Its own BG and BK give $89/18.016/2.0 = 2.4700$, so its three numbers disagree with each other. The app also truncates per-reading GKI; for example, it displays 2.483 as 2.4.
 
 Reference values from Jill's data, for 3,979 pairs (60 s, exclusive, zeros dropped): M minimum −14.459, median 0.748, mean 0.504, maximum 10.644; 57.55% of pairs have M ≥ 0. These can be checked locally; the data itself stays out of the repository.
 
@@ -213,7 +294,7 @@ Reference values from Jill's data, for 3,979 pairs (60 s, exclusive, zeros dropp
 
 ## 10. Library gaps
 
-Checked against the published 2.4.1 package. **No required statistic is missing**: both confidence and prediction intervals exist for linear and curve fits.
+Checked against the published 2.4.1 package. **No required statistic is missing**: both confidence and prediction intervals exist for linear and curve fits. Geometric means can use the library's log-transformed regressions (`CurveFit.Exponential`), as checked with the worked example in section 9; the library has no separate geometric-mean function.
 
 Convenience gaps, none of which blocks this design:
 1. `Merge` always returns a base `Regression`. To get p-values or intervals from a merged `Regression`, the caller must rebuild a `RegressionPvalue`, for example with `FromSums`, which loses the precision of the centred moments, or retain the original points. A conversion from an existing `Regression` to `RegressionPvalue` that keeps the centred state would avoid this.
@@ -230,32 +311,34 @@ Automated tests use synthetic data only. Real meter data stays out of the reposi
 2. **Parser round trip** on a synthetic Keto-Mojo v1.0 file: the two `#` lines, header, quoted fields, a note containing `;`, doubled quotes and line breaks, different UTC offsets, and both glucose units. Parsing, writing back in the same format and parsing again gives identical readings. The same file taken out of order gives the same analysis.
 3. **Units:** 90.08 mg/dL → 5 mmol/L; 5 mmol/L stays 5; rescaling all glucose values by one constant changes slopes as in section 2 and leaves $r$, $R^2$ and p-values unchanged.
 4. **Validity:** boundary tests for glucose 0, a small positive glucose, 999.9 and 1000 mg/dL (and the mmol/L equivalent), ketone 0 and a small positive ketone. Exclusion file with comments, header and listed ids. Excluded readings never enter pairing or regressions.
-5. **Pairing:** exact window boundaries, conflicts over one glucose, ties, independence from input order, timestamps across a daylight-saving change, and each reading used at most once. Once Q7 is decided, a duplicate test covers that rule.
-6. **Buckets:** readings exactly on a boundary go to the later bucket; a gap produces a missing bucket with N = 0; buckets with 1 and 2 readings report undefined values as specified. Meter and CGM series remain separate.
+5. **Pairing:** exact window boundaries at 600 s and just beyond; conflicts over one glucose; ties; independence from input order; timestamps across a daylight-saving change; and each reading used at most once. A pair uses the ketone's time both when glucose came first and when ketone came first, including a pair that crosses local midnight, and retains both original times and the gap. Once Q7 is decided, a duplicate test covers that rule.
+6. **Buckets:** readings exactly on a boundary go to the later bucket; a gap produces a missing bucket with N = 0; buckets with 1 and 2 readings report undefined values as specified. Meter and CGM series remain separate. Daily buckets follow the local wall clock for readings in different UTC offsets, including travel and both daylight-saving transitions, while ordering and pairing still use absolute instants. A daily summary is labelled "mean of the day's readings".
 7. **Split-and-merge**, replacing `StatAddStat`: use the six-point example and a larger synthetic set. Split into disjoint parts, including a one-point part and an empty part, merge, and compare all six sums, min/max, means, slope, intercept, $r$ and $R^2$ with the whole data set, within floating-point tolerance. Merging must not change the input objects.
 8. **Ketone estimation:** a synthetic data set where ketones fall as glucose rises gives $b < 0$; the estimate and both intervals match a fixed reference calculation; the prediction interval contains the mean-response interval; estimates are flagged and do not change any measured regression. Validation tests show that a held-out later reading does not affect the fit that predicts it. The same split-and-merge test covers the power fit.
-9. **M:** each anchor in section 9, the halving property, agreement between the two formulas for M, and the two-pair example showing that the mean of M differs from M of the means.
-10. **Optional local check:** run the completed console app on Jill's own export, outside the repository, and compare pair counts and M summaries with the figures in this note, using the same window and rules.
+9. **M:** each anchor in section 9, the halving property, agreement between the two formulas for M, the two-pair example showing that the mean of M differs from M of the means, and the constant shift caused by changing the anchor. Check the quantization steps in section 9. Reproduce the January 1, 2027 worked example and check $\text{GM}(G)/\text{GM}(K) = \text{GM}(\text{GKI})$ and $\bar M = -10\log_{10}(\text{GM}(\text{GKI})/A)$ at full precision, also after merging two days. Check that rounding happens only for display.
+10. **Data quality:** synthetic copies shifted by exactly 3 hours and by other whole hours; manual copies of device readings; near-identical repeats. Flags do not remove readings automatically. Applying the exclusion file to the same raw input twice gives the same cleaned dataset.
+11. **Optional local check:** run the completed console app on Jill's own export, outside the repository, and compare pair counts and M summaries with the figures in this note, using the same window and rules.
 
 ## 12. Open questions for Jill
 
-- **Q1.** Which clock defines a calendar day and, if used, calendar-aligned buckets: the offset recorded with each reading, `reading_timezone` (often empty), or one chosen time zone?
-- **Q2.** What should happen to malformed records, unknown units or reading types, and negative values? Proposed: stop on a malformed file structure; report and skip individual bad readings. Also, should an exclusion id that is not found in the input produce a warning?
+Question numbers are unchanged from the previous draft so that references to them remain valid. Q1 (section 2), Q6 (section 5) and Q12 (section 9) are closed. The main part of Q4 (the pairing window) is closed; only the boundary detail remains.
+
+- **Q2.** What should happen to malformed records, unknown units or reading types, and negative values? Proposed: stop on a malformed file structure; report and skip individual bad readings. Also, should an exclusion id that is not found in the input produce a warning? **Cleanup:** approve the method for the one-time historical cleanup and subsequent merging of new downloads by `reading_id` (section 3a).
 - **Q3.** Should manually entered readings be treated like device readings?
-- **Q4.** Pairing window: 60 s or about 120 s? Is the window symmetric and inclusive?
-- **Q5.** Approve the nearest-first greedy pairing and its tie-break, or prefer maximum matching?
-- **Q6.** Which time places a pair: ketone time (proposed), glucose time, or between them?
-- **Q7.** De-duplicate repeated records? If yes, by what rule, and which record is kept?
-- **Q8.** Which bucket lengths and alignment? Keep the 2022 fractions of a year, or use calendar days, weeks and months?
-- **Q9.** Variance for reports: sample $N-1$ (recommended) or population $N$?
+- **Q4.** Is the decided 10-minute pairing window symmetric and inclusive, as proposed?
+- **Q5.** When two ketones compete for one glucose, use nearest pairs first across all candidates, or take ketones in time order? Approve the tie-break, or prefer maximum matching?
+- **Q7.** De-duplicate the near-identical repeated records? If yes, by what rule, and which record is kept?
+- **Q8.** Which bucket lengths and alignment beyond calendar days? Keep the 2022 fractions of a year, or use calendar weeks and months?
+- **Q9.** Variance and spread for reports: sample $N-1$ (recommended) or population $N$?
 - **Q10.** Approve 95% intervals, and decide how to handle extrapolated estimates and estimates or interval bounds ≤ 0.
 - **Q11.** Validation split: which earlier data fit the model, and which earlier glucose predicts each later same-day ketone?
-- **Q12.** Report mean of per-pair M (recommended) or M of averaged values?
 - **Q13.** Does the new validity rule completely replace the 2022 glucose filters, as proposed in section 3?
+- **Q14.** What were Jill's exact arrival and departure dates for South Carolina in July 2022?
+- **Q15.** Confirm that the daily BG and BK geometric means that accompany GKI and M use only the same valid pairs, with unpaired readings reported in separate series.
 
 ## 13. Out of scope for now
 
-- Graph viewer, to be specified after the core and console app run.
+- Graph viewer, to be specified after the core and console app run. Recorded idea (Jill, December 31, 2026): BG in mmol/L and BK share the left axis. M goes on the right axis, with an adjustable offset and scale; Jill's starting point is M = 0 aligned with BK 2.0 mmol/L. The page must state that this alignment is a display choice, not a fitted relationship.
 - Phone app.
 - Multiple regression. For two predictors, the sums $N$, $\Sigma x_1$, $\Sigma x_2$, $\Sigma y$, $\Sigma x_1^2$, $\Sigma x_2^2$, $\Sigma x_1 x_2$, $\Sigma x_1 y$, $\Sigma x_2 y$ and $\Sigma y^2$ also add across disjoint data sets. This is a possible future library item. Kutner, Nachtsheim and Neter (2004), §6.9, gives a two-predictor example.
 
