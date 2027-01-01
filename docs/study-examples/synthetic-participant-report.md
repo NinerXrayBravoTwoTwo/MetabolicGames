@@ -28,10 +28,10 @@ Screening rules applied, in this order (specification, section on screening):
 1. **Validity.** Glucose equal to 0 is invalid; glucose at or above 1,000 mg/dL is invalid; ketone exactly 0 is excluded; negative values are invalid.
 2. **Listed exclusions.** Individual readings listed by `reading_id` with a reason.
 3. **Same-time repeats (D3, D2).** Readings of the same type and value within 60 s of each other form a group. The first device reading is kept. A user-entered member of the group is a manual copy of the device reading (D2); other members are same-time repeats (D3).
-4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The later copy is removed. Candidates that are not corroborated are kept and flagged for review.
+4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The copy consistent with the participant's time zone is kept. Candidates that are not corroborated are kept and flagged for review.
 5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged.
 
-Which copy of a shifted pair is the correctly timed one depends on the participant's time zone at the time. Keeping the earlier copy is an assumption for this example, not a decided rule.
+Keep the copy consistent with the participant's known time zone at the time; flag when unknown. The synthetic data were generated with the original readings first and the added copies three hours later, so the earlier (original) copy is consistent with the synthetic participant's time zone and is kept.
 
 | Rule | Readings removed |
 |---|---:|

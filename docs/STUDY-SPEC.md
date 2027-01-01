@@ -68,7 +68,7 @@ Proposed order:
 4. **Shifted copies.** Two readings of the same type and value whose recorded clock times differ by exactly N hours (N = 1 to 5, the differences between US time zones, within 1 second) are a candidate pair. A candidate is treated as a shifted copy only if it is corroborated: the other analyte, within the 10-minute pairing window, also has the same value at the same shift. Uncorroborated candidates are kept and flagged for review, because the same value can recur by chance.
 5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged for review.
 
-**Which copy to keep.** For shifted copies, the copy with the correct local time depends on the participant's time zone at that time. If the time zone is not known, the choice is an open question (section 15). In the examples, the earlier copy is kept; this is an assumption for the examples, not a decided rule.
+**Which copy to keep.** For shifted copies, keep the copy consistent with the participant's known time zone at the time; flag when unknown.
 
 **Why these rules.** In the real-data example (section 14), the screening found exact copies shifted by +3 hours in 2022, same-time repeats, manual copies of a device reading, a glucose above 1,000 mg/dL, a ketone of 0, and one listed exclusion. Shifted copies are checked for any whole-hour shift from 1 to 5 hours, so that other time-zone differences would also be found.
 
@@ -215,9 +215,8 @@ Not yet done: the software implementation, automated tests in the repository, an
 ## 16. Decisions for the author
 
 1. Choice of estimation approach (section 9 recommends (b), anchored log-log).
-2. Rule for keeping one copy of a shifted duplicate when the time zone is known.
-3. Whether uncorroborated whole-hour candidates are flagged only, as in the examples.
-4. Whether the anchor offset uncertainty should be included in the intervals of (b).
+2. Whether uncorroborated whole-hour candidates are flagged only, as in the examples.
+3. Whether the anchor offset uncertainty should be included in the intervals of (b).
 
 ## References
 

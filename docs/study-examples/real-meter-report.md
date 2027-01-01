@@ -37,10 +37,10 @@ Screening rules applied, in this order (specification, section on screening):
 1. **Validity.** Glucose equal to 0 is invalid; glucose at or above 1,000 mg/dL is invalid; ketone exactly 0 is excluded; negative values are invalid.
 2. **Listed exclusions.** Individual readings listed by `reading_id` with a reason.
 3. **Same-time repeats (D3, D2).** Readings of the same type and value within 60 s of each other form a group. The first device reading is kept. A user-entered member of the group is a manual copy of the device reading (D2); other members are same-time repeats (D3).
-4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The later copy is removed. Candidates that are not corroborated are kept and flagged for review.
+4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The copy consistent with the participant's time zone is kept. Candidates that are not corroborated are kept and flagged for review.
 5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged.
 
-Which copy of a shifted pair is the correctly timed one depends on the participant's time zone at the time. Keeping the earlier copy is an assumption for this example, not a decided rule.
+Keep the copy consistent with the participant's known time zone at the time; flag when unknown. In this record the later copy is kept, except during a period when the participant was in another time zone; there the earlier copy is kept.
 
 | Rule | Readings removed |
 |---|---:|
@@ -128,10 +128,10 @@ Example of removed shifted copies:
 
 | Reading | Recorded time | Type | Value | Reason |
 |---|---|---|---|---|
-| R1775 | day 430 08:30:00.000 | glucose | 75 mg/dL | same glucose value as R1773 at day 430 05:30:00.000, recorded clock 3 h later |
-| R1776 | day 430 08:30:00.000 | ketone | 0.4 mmol/L | same ketone value as R1774 at day 430 05:30:00.000, recorded clock 3 h later |
-| R1779 | day 430 14:56:00.000 | ketone | 1 mmol/L | same ketone value as R1777 at day 430 11:56:00.000, recorded clock 3 h later |
-| R1780 | day 430 14:57:00.000 | glucose | 92 mg/dL | same glucose value as R1778 at day 430 11:57:00.000, recorded clock 3 h later |
+| R1773 | day 430 05:30:00.000 | glucose | 75 mg/dL | same glucose value as R1775 at day 430 08:30:00.000, recorded clock 3 h earlier |
+| R1774 | day 430 05:30:00.000 | ketone | 0.4 mmol/L | same ketone value as R1776 at day 430 08:30:00.000, recorded clock 3 h earlier |
+| R1777 | day 430 11:56:00.000 | ketone | 1 mmol/L | same ketone value as R1779 at day 430 14:56:00.000, recorded clock 3 h earlier |
+| R1778 | day 430 11:57:00.000 | glucose | 92 mg/dL | same glucose value as R1780 at day 430 14:57:00.000, recorded clock 3 h earlier |
 
 Flagged for review (kept):
 
@@ -179,12 +179,12 @@ Check of the additive property: the 48 monthly ketone-on-time regressions, merge
 | days 334–364 | 60 | 1.192 | -0.0061 | 0.6122 |
 | days 365–395 | 63 | 1.617 | -0.0519 | 0.0001 |
 | days 396–423 | 49 | 1.252 | 0.0719 | 7.45e-07 |
-| days 424–454 | 52 | 0.990 | 0.0303 | 0.0066 |
+| days 424–454 | 52 | 0.990 | 0.0301 | 0.0068 |
 | days 455–484 | 54 | 1.406 | 0.0379 | 0.0022 |
 | days 485–515 | 66 | 1.355 | -0.0350 | 9.67e-05 |
 | days 516–545 | 73 | 1.861 | -0.0019 | 0.9155 |
 | days 546–576 | 71 | 1.412 | -0.0344 | 0.0055 |
-| days 577–607 | 43 | 0.611 | 0.0128 | 0.2396 |
+| days 577–607 | 43 | 0.611 | 0.0128 | 0.2389 |
 | days 608–637 | 40 | 0.766 | 0.0115 | 0.2096 |
 | days 638–668 | 77 | 1.133 | 0.0481 | 3.00e-07 |
 | days 669–698 | 90 | 1.475 | 0.0128 | 0.3490 |

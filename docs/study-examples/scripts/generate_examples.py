@@ -95,6 +95,15 @@ def make_reading(d):
 
 
 # ---------------------------------------------------------------- screening
+# Real-data example: the later copy is consistent with the participant's usual
+# time zone. From 2022-07-01 through 2022-07-31 the earlier copy is consistent
+# with where the participant was. These July 2022 boundaries are provisional,
+# pending Jill's exact dates.
+def real_shifted_choice(a, b):
+    # The earlier copy (a) determines the date range to which the pair belongs.
+    return "earlier" if "2022-07-01" <= a["day"] <= "2022-07-31" else "later"
+
+
 def screen(rows, listed_exclusions, keep_shifted="earlier"):
     """Apply validity rules, listed exclusions and duplicate rules.
 
@@ -198,11 +207,10 @@ def screen(rows, listed_exclusions, keep_shifted="earlier"):
             flags.append({"a": a, "b": b, "h": h,
                           "reason": "same %s value %s h apart, but the paired %s reading does not match; kept, review"
                           % (a["type"], h, "glucose" if a["type"] == "ketone" else "ketone")})
-    # resolve copies: a reading is a copy if it is the later member of a corroborated pair
-    later_ids = {b["id"] for a, b, h in corroborated}
-    earlier_ids = {a["id"] for a, b, h in corroborated}
+    # resolve copies by the copy consistent with the participant's time zone
     for a, b, h in sorted(corroborated, key=lambda c: (c[0]["local"], c[1]["local"])):
-        if keep_shifted == "earlier":
+        choice = keep_shifted(a, b) if callable(keep_shifted) else keep_shifted
+        if choice == "earlier":
             drop, kept = b, a
         else:
             drop, kept = a, b
@@ -788,7 +796,7 @@ def main():
     # ---------- author's data
     meta, hdr, allrows = parse_export(args.jill_export)
     win = [r for r in allrows if in_window(r, WINDOW_START, WINDOW_END)]
-    kept, removals, flags = screen(win, listed)
+    kept, removals, flags = screen(win, listed, keep_shifted=real_shifted_choice)
     origin = datetime(2021, 1, 1)
     A = analyse(lib, "A", kept, origin, WINDOW_START, WINDOW_END)
 
@@ -1169,17 +1177,19 @@ def derived_lines(est):
     return L
 
 
-def rules_lines():
+def rules_lines(real=False):
     return [
         "Screening rules applied, in this order (specification, section on screening):",
         "",
         "1. **Validity.** Glucose equal to 0 is invalid; glucose at or above 1,000 mg/dL is invalid; ketone exactly 0 is excluded; negative values are invalid.",
         "2. **Listed exclusions.** Individual readings listed by `reading_id` with a reason.",
         "3. **Same-time repeats (D3, D2).** Readings of the same type and value within 60 s of each other form a group. The first device reading is kept. A user-entered member of the group is a manual copy of the device reading (D2); other members are same-time repeats (D3).",
-        "4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The later copy is removed. Candidates that are not corroborated are kept and flagged for review.",
+        "4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The copy consistent with the participant's time zone is kept. Candidates that are not corroborated are kept and flagged for review.",
         "5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged.",
         "",
-        "Which copy of a shifted pair is the correctly timed one depends on the participant's time zone at the time. Keeping the earlier copy is an assumption for this example, not a decided rule.",
+        ("Keep the copy consistent with the participant's known time zone at the time; flag when unknown. In this record the later copy is kept, except during a period when the participant was in another time zone; there the earlier copy is kept."
+         if real else
+         "Keep the copy consistent with the participant's known time zone at the time; flag when unknown. The synthetic data were generated with the original readings first and the added copies three hours later, so the earlier (original) copy is consistent with the synthetic participant's time zone and is kept."),
     ]
 
 
@@ -1265,7 +1275,7 @@ def write_real(c):
     for y, k, g, d in coverage_table(c["kept"], WINDOW_START, WINDOW_END):
         L.append("| %s | %d | %d | %d |" % (y, k, g, d))
     L.append("")
-    L += ["## 2. Screening", "", B, ""] + rules_lines() + [""]
+    L += ["## 2. Screening", "", B, ""] + rules_lines(real=True) + [""]
     L += screening_lines(win, c["removals"], c["flags"], c["kept"]) + [""]
     shifted = [x for x in c["removals"] if x["rule"].startswith("D1")]
     L += ["Readings removed, other than shifted copies:", ""] + deid_removal_list(c["removals"], dz) + [""]
@@ -1360,7 +1370,7 @@ class Deid:
         rule = x["rule"]
         ref = x.get("ref")
         if rule.startswith("D1") and ref is not None:
-            return "same %s value as %s at %s, recorded clock %d h later" % (x["r"]["type"], self.id(ref), self.ts(ref), x.get("h", 3))
+            return "same %s value as %s at %s, recorded clock %d h %s" % (x["r"]["type"], self.id(ref), self.ts(ref), x.get("h", 3), "later" if x["r"]["local"] > ref["local"] else "earlier")
         if rule.startswith("D2") and ref is not None:
             return "user-entered copy of device reading %s (%s s apart)" % (self.id(ref), round(x.get("gap", 0), 3))
         if rule.startswith("D3") and ref is not None:

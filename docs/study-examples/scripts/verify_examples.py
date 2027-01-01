@@ -69,7 +69,7 @@ def mmol(r):
     return r["value"]
 
 
-def independent_screen(rows, listed):
+def independent_screen(rows, listed, timezone_rule=False):
     removed = {}
     for r in rows:
         if r["type"] == "glucose":
@@ -119,7 +119,10 @@ def independent_screen(rows, listed):
         pb = [p for p in alive if p["type"] == other and abs(p["t"] - b["t"]) <= 600]
         ok = any(p["value"] == q["value"] and abs((q["local"] - p["local"]).total_seconds() - 3600 * h) <= 60 for p in pa for q in pb)
         if ok:
-            drop.add(b["id"])
+            # Real record: keep the later copy, except July 2022 (provisional
+            # boundaries pending Jill's exact dates), when the earlier copy is kept.
+            july = a["day"][:7] == "2022-07"
+            drop.add(a["id"] if timezone_rule and not july else b["id"])
         else:
             flagged.append((a["id"], b["id"]))
     for i in drop:
@@ -431,7 +434,7 @@ def main():
     # ---- real record
     allrows = read_km(args.jill_export)
     win = [r for r in allrows if "2021-01-01" <= r["day"] <= "2024-12-31"]
-    kept, removed, flagged = independent_screen(win, listed)
+    kept, removed, flagged = independent_screen(win, listed, timezone_rule=True)
     pairs = independent_pairs(kept)
     origin = datetime(2021, 1, 1).timestamp()
     ks = [r for r in kept if r["type"] == "ketone"]
@@ -443,9 +446,32 @@ def main():
     est, fits, off = independent_estimates(yp, anchors, ref)
     rep = open(os.path.join(OUT, "real-meter-report.md")).read()
     verify_report("real", rep, win, kept, removed, flagged, pairs, dict(ktrend=ktrend, **fits), est, anchors, yp, ref)
+    # The displayed shifted-copy examples must be readings that the new rule removes.
+    day0 = datetime.fromisoformat(min(r["day"] for r in win))
+    def rel(r):
+        return "day %d %s" % ((datetime.fromisoformat(r["day"]) - day0).days, r["ts"][11:23])
+    d1 = {(rel(r), r["type"]) for r in win if removed.get(r["id"]) == "D1"}
+    kept_keys = {(rel(r), r["type"]) for r in kept}
+    ex_rows = table_after(rep, "Example of removed shifted copies:")[2:]
+    expected = sorted([r for r in win if removed.get(r["id"]) == "D1"], key=lambda r: (r["t"], r["type"]))[:4]
+    check("real shifted-copy examples", "; ".join(rel(r) + " " + r["type"] for r in expected),
+          "; ".join(e[1] + " " + e[2] for e in ex_rows))
+    for e in ex_rows:
+        CHECKS[0] += 1
+        m = re.search(r"at (day \d+ \d{2}:\d{2}:\d{2}\.\d{3}), recorded clock (\d+) h (earlier|later)", e[4])
+        if not m:
+            FAILS.append("real shifted-copy reason not understood: " + str(e))
+            continue
+        direction = m.group(3)
+        removed_t = tuple(int(v) for v in re.findall(r"\d+", e[1]))
+        kept_t = tuple(int(v) for v in re.findall(r"\d+", m.group(1)))
+        actual = "later" if removed_t > kept_t else "earlier"
+        if (e[1], e[2]) not in d1 or (m.group(1), e[2]) not in kept_keys or direction != actual:
+            FAILS.append("real shifted-copy example mismatch: " + str(e))
+
     # de-identification checks
     CHECKS[0] += 1
-    if re.search(r"\b\d{4}-\d{2}-\d{2}", rep) or re.search(r"\b[0-9a-f]{32}\b", rep) or re.search(r"Jillian|England", rep):
+    if re.search(r"\b\d{4}-\d{2}-\d{2}", rep) or re.search(r"\b[0-9a-f]{32}\b", rep) or re.search(r"Jillian|England|Pacific|Eastern|Carolina|Phoenix|provisional", rep):
         FAILS.append("real report contains a calendar date, a reading_id or a name")
 
     # ---- synthetic
