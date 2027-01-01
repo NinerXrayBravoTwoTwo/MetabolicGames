@@ -119,10 +119,10 @@ def independent_screen(rows, listed, timezone_rule=False):
         pb = [p for p in alive if p["type"] == other and abs(p["t"] - b["t"]) <= 600]
         ok = any(p["value"] == q["value"] and abs((q["local"] - p["local"]).total_seconds() - 3600 * h) <= 60 for p in pa for q in pb)
         if ok:
-            # Real record: keep the later copy, except July 2022 (provisional
-            # boundaries pending Jill's exact dates), when the earlier copy is kept.
-            july = a["day"][:7] == "2022-07"
-            drop.add(a["id"] if timezone_rule and not july else b["id"])
+            # Real record: keep the earlier copy from 2022-07-09 through 2022-08-01,
+            # inclusive, and the later copy elsewhere.
+            earlier = "2022-07-09" <= a["day"] <= "2022-08-01"
+            drop.add(a["id"] if timezone_rule and not earlier else b["id"])
         else:
             flagged.append((a["id"], b["id"]))
     for i in drop:
@@ -296,7 +296,15 @@ def verify_report(name, report, rows_in, kept, removed, flagged, pairs, lib_chec
     else:
         o = lib_checks["ktrend"]
         check(name + " ketone trend slope", o["slope"], num(m.group(1)), 1e-5)
-        check(name + " ketone trend p", round(o["p"], 4), num(m.group(4)), 1e-9)
+        observed_p = num(m.group(4))
+        expected_p = o["p"]
+        if expected_p < 1e-4:
+            expected_p = float("%.2e" % expected_p)
+            tolerance = max(abs(expected_p) * 0.01, 1e-300)
+        else:
+            expected_p = round(expected_p, 4)
+            tolerance = 1e-9
+        check(name + " ketone trend p", expected_p, observed_p, tolerance)
     mp = table_after(report, "| Quantity | Value |")
     r = find_row(mp, "Pairs (n)")
     if r:
@@ -333,6 +341,7 @@ def verify_report(name, report, rows_in, kept, removed, flagged, pairs, lib_chec
         check(name + " est rmse " + key, s["rmse"], num(r[4]))
         if not math.isnan(s["coverage"]):
             check(name + " est coverage " + key, 100 * s["coverage"], num(r[7].replace("%", "")), 0.06)
+            check(name + " est width " + key, s["width"], num(r[8]))
 
 
 def tdist_quantile_approx_unused():
@@ -409,7 +418,7 @@ def independent_estimates(year_pairs, anchors, ref_points):
         rows.append(e)
     out = {}
     for key in ("a_log", "a_lin", "b_log", "b_lin", "c", "d"):
-        errs, cov, ni = [], 0, 0
+        errs, cov, ni, widths = [], 0, 0, []
         for e in rows:
             v = e[key]
             est = v[0] if isinstance(v, tuple) else v
@@ -417,37 +426,60 @@ def independent_estimates(year_pairs, anchors, ref_points):
             if isinstance(v, tuple):
                 ni += 1
                 cov += v[1] <= e["G"] <= v[2]
+                widths.append(v[2] - v[1])
         n = len(errs)
         out[key] = {"n": n, "bias": sum(errs) / n, "mae": sum(abs(x) for x in errs) / n,
-                    "rmse": math.sqrt(sum(x * x for x in errs) / n), "coverage": cov / ni if ni else float("nan")}
+                    "rmse": math.sqrt(sum(x * x for x in errs) / n), "coverage": cov / ni if ni else float("nan"), "width": sum(widths) / ni if ni else float("nan")}
     fits = {"lin": fl, "log": dict(fg, n=fg["n"])}
     return out, fits, off_log
+
+
+def independent_morning(kept, pairs, end="10:00"):
+    out = []
+    days = sorted(set(r["day"] for r in kept))
+    for d in days:
+        g = [r for r in kept if r["day"] == d and r["type"] == "glucose" and r["ts"][11:16] < end]
+        if not g:
+            continue
+        first = min(g, key=lambda r: (r["local"], r["id"]))
+        out.extend(p for p in pairs if p["g"]["id"] == first["id"])
+    return sorted(out, key=lambda p: (p["g"]["t"], p["g"]["id"]))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jill-export", required=True)
     ap.add_argument("--exclusions", default=os.path.join(OUT, "..", "..", "data", "exclusions.txt"))
+    ap.add_argument("--morning-end", default="10:00")
     args = ap.parse_args()
     listed = listed_ids(args.exclusions)
 
-    # ---- real record
+    # ---- real record: one study year, both end dates included
     allrows = read_km(args.jill_export)
-    win = [r for r in allrows if "2021-01-01" <= r["day"] <= "2024-12-31"]
+    start, end = "2021-10-25", "2022-10-25"
+    win = [r for r in allrows if start <= r["day"] <= end]
     kept, removed, flagged = independent_screen(win, listed, timezone_rule=True)
     pairs = independent_pairs(kept)
-    origin = datetime(2021, 1, 1).timestamp()
+    origin = datetime(2021, 10, 25).timestamp()
     ks = [r for r in kept if r["type"] == "ketone"]
     ktrend = ols([(k["t"] - origin) / 86400 for k in ks], [mmol(k) for k in ks])
-    ref = [(p["K"], p["G"]) for p in pairs if not p["day"].startswith("2023")]
-    yp = [p for p in pairs if p["day"].startswith("2023")]
-    t0 = datetime(2023, 1, 1).timestamp()
-    anchors = [min(yp, key=lambda p: p["t"] - t0), max(yp, key=lambda p: p["t"] - t0)]
+    ref = []
+    for lo, hi in [("2021-01-01", "2021-10-24"), ("2022-10-26", "2024-12-31")]:
+        outside = [r for r in allrows if lo <= r["day"] <= hi]
+        ok, _, _ = independent_screen(outside, listed, timezone_rule=True)
+        ref.extend((p["K"], p["G"]) for p in independent_pairs(ok))
+    morning = independent_morning(kept, pairs, args.morning_end)
+    anchors = [morning[0], morning[-1]]
+    anchor_ids = {a["g"]["id"] for a in anchors}
+    yp = [p for p in pairs if p["g"]["id"] not in anchor_ids]
     est, fits, off = independent_estimates(yp, anchors, ref)
+    full = [r for r in allrows if "2021-01-01" <= r["day"] <= "2024-12-31"]
+    full_kept, _, _ = independent_screen(full, listed, timezone_rule=True)
+    full_pairs = independent_pairs(full_kept)
     rep = open(os.path.join(OUT, "real-meter-report.md")).read()
     verify_report("real", rep, win, kept, removed, flagged, pairs, dict(ktrend=ktrend, **fits), est, anchors, yp, ref)
     # The displayed shifted-copy examples must be readings that the new rule removes.
-    day0 = datetime.fromisoformat(min(r["day"] for r in win))
+    day0 = datetime.fromisoformat(start)
     def rel(r):
         return "day %d %s" % ((datetime.fromisoformat(r["day"]) - day0).days, r["ts"][11:23])
     d1 = {(rel(r), r["type"]) for r in win if removed.get(r["id"]) == "D1"}
@@ -469,9 +501,47 @@ def main():
         if (e[1], e[2]) not in d1 or (m.group(1), e[2]) not in kept_keys or direction != actual:
             FAILS.append("real shifted-copy example mismatch: " + str(e))
 
+    # Anchors and morning-only validation
+    at = table_after(rep, "| Anchor | Ketone time")
+    for label, a in zip(("Start", "End"), anchors):
+        row = find_row(at, label)
+        if row:
+            check("real anchor " + label, rel(a["k"]) + " / " + rel(a["g"]) + " / %g / %.1f" % (a["g"]["value"] if a["g"]["unit"] == "mgdl" else a["G"], a["K"]),
+                  row[1] + " / " + row[2] + " / " + row[4] + " / " + row[6])
+    mh = morning[1:-1]
+    mest, _, _ = independent_estimates(mh, anchors, ref)
+    morning_rows = table_after(rep, "Because the study data were always taken fasting in the morning")
+    for key, label in [("a_log", "(a) Pooled log-log"), ("a_lin", "(a) Pooled linear"), ("b_log", "(b) Anchored log-log"),
+                       ("b_lin", "(b) Anchored linear"), ("d", "(d)"), ("c", "(c)")]:
+        row = find_row(morning_rows, label)
+        if row:
+            v = mest[key]
+            check("real morning n " + key, v["n"], num(row[1]), 0)
+            check("real morning bias " + key, v["bias"], num(row[2]))
+            check("real morning mae " + key, v["mae"], num(row[3]))
+            check("real morning rmse " + key, v["rmse"], num(row[4]))
+            if not math.isnan(v["coverage"]):
+                check("real morning coverage " + key, 100 * v["coverage"], num(row[7].replace("%", "")), 0.06)
+                check("real morning width " + key, v["width"], num(row[8]))
+
+    # Both ends of each shifted-copy decision are checked against the retained data.
+    kept_days = set(r["day"] for r in kept)
+    check("real study days with readings", len(kept_days),
+          num(find_row(table_after(rep, "## 1. Data coverage"), "Days with at least one kept reading")[1].split(" of ")[0]), 0)
+    periods = table_after(rep, "| Study period | n |")[1:]
+    last_day = (datetime.fromisoformat(end) - day0).days
+    expected_periods = list(range(0, last_day + 1, 30))
+    check("real study period count", len(expected_periods), len(periods), 0)
+    for lo, row in zip(expected_periods, periods):
+        hi = min(lo + 29, last_day)
+        check("real study period label %d" % lo, "days %d–%d" % (lo, hi), row[0])
+        vals = [mmol(k) for k in ks if lo <= (datetime.fromisoformat(k["day"]) - day0).days <= hi]
+        check("real study period n %d" % lo, len(vals), num(row[1]), 0)
+        check("real study period GM %d" % lo, gm(vals), num(row[2]))
+
     # de-identification checks
     CHECKS[0] += 1
-    if re.search(r"\b\d{4}-\d{2}-\d{2}", rep) or re.search(r"\b[0-9a-f]{32}\b", rep) or re.search(r"Jillian|England|Pacific|Eastern|Carolina|Phoenix|provisional", rep):
+    if re.search(r"\b\d{4}-\d{2}-\d{2}", rep) or re.search(r"\b[0-9a-f]{32}\b", rep) or re.search(r"Jillian|England|Pacific|Eastern|Carolina|Phoenix|provisional", rep) or re.search(r"\b20[12][0-9]\b", rep) or re.search(r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b", rep):
         FAILS.append("real report contains a calendar date, a reading_id or a name")
 
     # ---- synthetic
@@ -481,8 +551,9 @@ def main():
     so = datetime(2023, 1, 1).timestamp()
     sks = [r for r in s_kept if r["type"] == "ketone"]
     s_ktrend = ols([(k["t"] - so) / 86400 for k in sks], [mmol(k) for k in sks])
-    s_anchor = [min(s_pairs, key=lambda p: p["t"]), max(s_pairs, key=lambda p: p["t"])]
-    s_ref = [(p["K"], p["G"]) for p in pairs]
+    smorning = independent_morning(s_kept, s_pairs, args.morning_end)
+    s_anchor = [smorning[0], smorning[-1]]
+    s_ref = [(p["K"], p["G"]) for p in full_pairs]
     s_est, s_fits, s_off = independent_estimates(s_pairs, s_anchor, s_ref)
     srep = open(os.path.join(OUT, "synthetic-participant-report.md")).read()
     verify_report("synthetic", srep, srows, s_kept, s_removed, s_flagged, s_pairs, dict(ktrend=s_ktrend, **s_fits), s_est, s_anchor, s_pairs, s_ref)

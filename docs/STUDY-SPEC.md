@@ -8,13 +8,15 @@ Author: Jillian England. Status: **draft proposal for review**, January 1, 2027.
 
 **Inputs.**
 - One Keto-Mojo data export per participant, covering the participant's study period within 2021–2024.
-- At least two glucose values per participant, from the ends of the one-year sample period.
+- At least two fasting morning glucose values per participant, from the ends of the one-year sample period.
 - A list of individual exclusions per participant, if any readings are excluded on review.
 
 **Outputs.**
 - For each participant, a cleaned data set and a record of every removed reading with its reason.
 - For each participant, a ketone report: data coverage, screening summary, ketone statistics and trend, and estimated glucose, GKI and M with intervals.
 - A small table per participant that can be joined to the Keto-CTA analysis (section 12).
+
+**Study design.** Every participant's study year is exactly one year. Data collection continued into early 2024. Only one participant started on any given day, so a participant's start date identifies that participant. The study readings were always taken fasting in the morning. The study never needs or collects participant location.
 
 **What is asked of the study team.** Section 15 lists the questions that only the study team can answer, such as the format of the participant files, the glucose values available at the ends of the year, and the participant identifiers. Section 16 lists decisions for the author.
 
@@ -30,11 +32,12 @@ Author: Jillian England. Status: **draft proposal for review**, January 1, 2027.
 | GKI | Glucose ketone index, the molar ratio G / K, both in mmol/L (Meidenbauer et al. 2015). |
 | M | The proposed exploratory metric M = −10·log10(GKI / 4) (section 7). |
 | Geometric mean (GM) | For n positive values, the n-th root of their product, equal to exp(mean(ln x)). |
-| Anchor | One of the (at least) two glucose readings at the ends of a participant's one-year period, used to adjust estimates. |
+| Anchor | One of the (at least) two fasting morning glucose readings nearest the ends of a participant's one-year period, used to adjust estimates (section 9). |
+| Morning | The local time from 00:00 up to, but not including, the configurable parameter `morning_end` (default 10:00). The morning reading of a day is the first retained glucose reading in this interval. |
 | Reference data | Measured pairs from participants or periods with glucose readings throughout, used to fit the relationship between glucose and ketones. |
 | Estimate | A value computed by a model rather than measured. Estimates are always labelled and never pooled with measurements. |
 | Prediction interval | An interval expected to contain a single new measured value with a stated probability (here 95%), under the assumptions of the fitted model. |
-| Study-relative day | The number of days from a participant's first reading in the window (day 0). |
+| Study-relative day | The number of days from the first day of the participant's study (day 0). |
 
 ## 3. Scope and assumptions
 
@@ -42,9 +45,11 @@ Author: Jillian England. Status: **draft proposal for review**, January 1, 2027.
 
 **Out of scope.** The Keto-CTA analysis itself, which is maintained in the separate project [Keto_Cta](https://github.com/NinerXrayBravoTwoTwo/Keto_Cta). Section 12 describes only what this work hands to that project.
 
+**Study period.** Each participant's study covers exactly one year. The report uses that participant's study year; readings outside it are not part of the participant's study report. In the real-data example, both the start date and the anniversary date one year later are included (days 0 to 365), because the participant took a morning reading on both days.
+
 **Assumptions, to be confirmed by the study team (section 15):**
 1. The participant files are Keto-Mojo CSV exports, version 1.0, in the same format as the export used for the real-data example: two lines beginning with `#` (`# version: 1.0` and `# created_at:`), then a header whose fields are separated by `;`, with every field quoted. The columns include `reading_timestamp` (ISO 8601 with UTC offset), `reading_type` (glucose or ketone), `reading_sample_type`, `reading_value`, `reading_unit` (`mgdl` or `mmoll`), `source` (`device` or `user_entered`), `meter_type`, `serial_number`, `device_id`, `tags`, `notes` (which may contain line breaks), `reading_timezone`, `metadata_key` and `reading_id`. Because notes may span lines, files must be read as quoted records, not line by line.
-2. Each participant has ketone readings through the study period, and at least two glucose values from the ends of the one-year period. Whether those glucose values are in the Keto-Mojo export or come from another source is not known.
+2. Each participant has ketone readings through the study period, and at least two fasting morning glucose values from the ends of the one-year period. Whether those glucose values are in the Keto-Mojo export or come from another source is not known.
 3. All participants' data need checking and screening for nonsensical data, including duplicate records.
 
 ## 4. Established rules reused
@@ -68,9 +73,9 @@ Proposed order:
 4. **Shifted copies.** Two readings of the same type and value whose recorded clock times differ by exactly N hours (N = 1 to 5, the differences between US time zones, within 1 second) are a candidate pair. A candidate is treated as a shifted copy only if it is corroborated: the other analyte, within the 10-minute pairing window, also has the same value at the same shift. Uncorroborated candidates are kept and flagged for review, because the same value can recur by chance.
 5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged for review.
 
-**Which copy to keep.** For shifted copies, keep the copy consistent with the participant's known time zone at the time; flag when unknown.
+**Which copy to keep.** For shifted copies, keep the copy consistent with the participant's known time zone at the time; when unknown, keep the earlier copy (a deterministic choice) and flag it. The duplicate copies carry identical values and differ only in clock time, so the choice of copy affects only the time of day and, near midnight, which day the reading belongs to. The study never needs or collects participant location.
 
-**Why these rules.** In the real-data example (section 14), the screening found exact copies shifted by +3 hours in 2022, same-time repeats, manual copies of a device reading, a glucose above 1,000 mg/dL, a ketone of 0, and one listed exclusion. Shifted copies are checked for any whole-hour shift from 1 to 5 hours, so that other time-zone differences would also be found.
+**Why these rules.** In the real-data example (section 14), the screening of the study year found exact copies shifted by +3 hours and manual copies of a device reading. Same-time repeats and invalid or individually excluded readings did not occur in that study year; the synthetic example demonstrates those rules. Shifted copies are checked for any whole-hour shift from 1 to 5 hours, so that other time-zone differences would also be found.
 
 Malformed records, unknown units and unknown reading types are reported, not silently dropped.
 
@@ -124,6 +129,8 @@ An optional cohort summary would give, for each participant, the coverage, count
 
 **The problem.** A participant may have ketone readings throughout the year but glucose only at the ends. GKI and M need both. Any glucose assigned to the other ketone readings is an estimate.
 
+**Selecting the anchors.** The study readings were always taken fasting in the morning. The anchors are therefore the fasting morning glucose readings nearest each end of the participant's study year, after screening. Morning is defined by the parameter `morning_end`, with a proposed default of 10:00 local time: the morning reading of a day is the day's first retained glucose reading from 00:00 up to, but not including, `morning_end`. Fasting status follows from the study protocol. The first day of the study with such a reading gives the start anchor, and the last day gives the end anchor. If the day's morning glucose reading cannot be paired with a ketone and the estimator requires a pair, the next eligible day toward the middle of the year is used.
+
 **Candidates.**
 
 | Approach | Assumption | What it can justify | Uncertainty |
@@ -139,25 +146,37 @@ An optional cohort summary would give, for each participant, the coverage, count
 
 **Derived estimates.** For each ketone with an estimated glucose Ĝ: estimated GKI = Ĝ / K, and estimated M = −10·log10((Ĝ / K) / A). The prediction interval for Ĝ is transformed in the same way; because M decreases as G increases, the interval bounds are reversed for M. Period summaries of estimates use the rules of section 7 and are labelled as estimates.
 
-**Recommendation (the author's decision).** Use (b) with the log-log reference fit, report (a) and (d) alongside it, and show (c) only as a labelled baseline. Reasons: (b) uses the participant's own glucose values, which (a) ignores; the log scale respects that glucose is positive and matches the logarithmic form of M; and the library provides the log-log fit and its intervals (`CurveFit.Power`, `CurvePredictionInterval`).
+**Choice of approach (the author's decision).** An earlier draft recommended (b) with the log-log reference fit, with (a) and (d) reported alongside it and (c) shown only as a labelled baseline. The reasons were that (b) uses the participant's own glucose values, which (a) ignores; the log scale respects that glucose is positive and matches the logarithmic form of M; and the library provides the log-log fit and its intervals (`CurveFit.Power`, `CurvePredictionInterval`). The validation on the real participant's study year weakens that recommendation. No approach is selected here; the author decides.
 
-**What the examples show.** In both worked examples (section 14), the differences between (a), (b) and (d) are modest, and the 95% prediction intervals are wide, about 2.5 mmol/L (about 45 mg/dL). In the real-data example, the anchored linear fit had a smaller mean absolute error than the anchored log-log fit. One participant's record cannot settle the choice; the validation plan below is meant to.
+**What the examples show.** In the real-data example (section 14), the previous validation on another year and the current validation on the participant's study year both gave the anchored linear fit the smallest mean absolute error. On the study year, the two anchors were 56 and 102 mg/dL, and the anchored log-log fit had a larger mean absolute error than the pooled log-log fit. For the 718 hidden paired glucose readings:
+
+| Estimator | Mean absolute error (mmol/L) | 95% interval coverage | Mean interval width (mmol/L) |
+|---|---:|---:|---:|
+| (b) Anchored log-log | 0.554 | 91.5% | 2.235 |
+| (b) Anchored linear | 0.505 | 95.5% | 2.629 |
+| (a) Pooled log-log | 0.519 | 93.7% | 2.513 |
+| (a) Pooled linear | 0.557 | 97.2% | 2.629 |
+| (d) Constant | 0.720 | no interval | — |
+| (c) Straight line in time | 0.695 | no interval | — |
+
+The linear fits covered more of the hidden readings, with wider intervals. One participant's record cannot settle the choice; the validation plan below is meant to.
 
 **Labelling.** Every estimated glucose, GKI or M is labelled "estimated" and given with its interval. Estimates are never mixed with measured values in a regression, mean or count.
 
 ## 10. Validation plan
 
-1. **Hide and compare.** For records with glucose throughout, hide all glucose readings except the two nearest the ends of a chosen year, estimate, and compare with the hidden measured glucose: bias, mean absolute error, RMSE, and the coverage and width of the 95% prediction intervals. The real-data example is one such check.
+1. **Hide and compare.** For records with glucose throughout, hide all glucose readings except the two fasting morning anchors nearest the ends of the study year (section 9), estimate, and compare with the hidden measured glucose: bias, mean absolute error, RMSE, and the coverage and width of the 95% prediction intervals. Score all hidden paired readings, and also the hidden morning readings separately, because the study readings were taken in the morning. The real-data example is one such check.
 2. **Reference data kept apart.** Fit the reference relationship without the year or participant being predicted.
 3. **Leave-one-participant-out**, once several participants with glucose throughout are available: fit the reference on the others and repeat check 1.
 4. **Report coverage honestly.** If intervals cover far more or far less than 95% of hidden measurements, the intervals are not calibrated for this use.
 
 ## 11. Privacy, identifiers and de-identification
 
+- The study never needs or collects participant location.
 - Raw participant files stay outside the repository. Only specifications, scripts and reports approved for sharing are committed.
 - Each participant is identified by the study's participant identifier, held in a mapping kept outside shared reports.
 - **Default for participant reports meant for sharing.** Following the approach of the HIPAA Safe Harbor method, 45 CFR 164.514(b)(2), which removes identifiers including all elements of dates except year for dates directly related to an individual, and device identifiers and serial numbers:
-  - calendar dates are replaced by study-relative days (day 0 = the participant's first reading in the window); years may be kept;
+  - calendar dates are replaced by study-relative days (day 0 = the first day of the participant's study). Only one participant started on any given day, so a start date identifies a participant; this is a further reason to use study-relative days. Calendar years are omitted from the real-data example, and its periods are counted from day 0, because calendar-month boundaries together with years would help reveal the start date;
   - times of day are kept, because pairing and the duplicate checks need them;
   - UTC offsets are omitted, because the dates of daylight-saving changes of offset, together with the year, would reveal calendar dates;
   - `reading_id`s are replaced by labels assigned within the report;
@@ -183,7 +202,7 @@ Keto_Cta identifies subjects by the 1-based data-row number of its source datase
 
 - The cleaned data are the raw export minus the recorded removals.
 - The pipeline is deterministic: the same inputs, exclusion files and software versions give the same outputs.
-- Each report records the software versions (including LinearRegression.Pvalues), the parameters (pairing window, anchor A, interval level) and the input file's `created_at` value.
+- Each report records the software versions (including LinearRegression.Pvalues), the parameters (pairing window, `morning_end`, anchor A, interval level) and the input file's `created_at` value.
 - Scripts used for the examples are in [study-examples/scripts](study-examples/scripts/).
 
 ## 14. Example reports and verification
@@ -192,7 +211,7 @@ Keto_Cta identifies subjects by the 1-based data-row number of its source datase
 - [Real meter data report](study-examples/real-meter-report.md): "Real meter data from one Keto-CTA participant; identity withheld for a blinded comparison, and disclosed by the author on request." The study team can compare this report with their own analysis of this participant's record, as a blinded check on the method. The author will disclose whose record it is on request.
 
 Verification done for the examples:
-- `scripts/verify_examples.py` reparses the inputs, applies the screening rules independently, recomputes descriptive statistics from their definitions and regressions by ordinary least squares, and checks 114 values against the reports. All agreed.
+- `scripts/verify_examples.py` reparses the inputs, applies the screening rules independently, recomputes descriptive statistics from their definitions and regressions by ordinary least squares, and checks 202 values against the reports. All agreed.
 - The monthly ketone regressions, merged with `Regression.Merge`, reproduced the regression over all readings.
 - The geometric-mean identity and the M anchors were checked numerically.
 
@@ -204,19 +223,18 @@ Not yet done: the software implementation, automated tests in the repository, an
 
 1. Are the participant files Keto-Mojo CSV exports, version 1.0, as assumed in section 3? If not, what is the format?
 2. Are the glucose values at the ends of the year in the Keto-Mojo exports, or from another source such as laboratory measurements? What times do they carry?
-3. Which glucose readings count as "the ends" of the one-year period: the first and last in the period, or readings taken at study visits?
-4. Do any participants have glucose readings throughout their period? They would be valuable reference and validation data.
-5. Is each participant's time zone known over the study period, including travel? This decides which copy of a shifted duplicate is kept.
-6. How are the Keto-Mojo files linked to the participant identifiers used by Keto_Cta?
-7. How should participants with too little data be handled, for example very few ketone readings or only one usable anchor?
-8. Which report format is preferred: Markdown, CSV, PDF, or a combination?
-9. Are the de-identification rules in section 11 sufficient for reports that will be shared?
+3. Do any participants have glucose readings throughout their period? They would be valuable reference and validation data.
+4. How are the Keto-Mojo files linked to the participant identifiers used by Keto_Cta?
+5. How should participants with too little data be handled, for example very few ketone readings or only one usable anchor?
+6. Which report format is preferred: Markdown, CSV, PDF, or a combination?
+7. Are the de-identification rules in section 11 sufficient for reports that will be shared?
 
 ## 16. Decisions for the author
 
-1. Choice of estimation approach (section 9 recommends (b), anchored log-log).
-2. Whether uncorroborated whole-hour candidates are flagged only, as in the examples.
-3. Whether the anchor offset uncertainty should be included in the intervals of (b).
+1. Choice of estimation approach (sections 9 and 14 leave the choice open).
+2. Whether the proposed default for `morning_end`, 10:00 local time, is suitable.
+3. Whether uncorroborated whole-hour candidates are flagged only, as in the examples.
+4. Whether the anchor offset uncertainty should be included in the intervals of (b).
 
 ## References
 

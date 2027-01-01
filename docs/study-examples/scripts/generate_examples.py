@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.dirname(HERE)
@@ -43,8 +43,14 @@ SHIFT_TOL_S = 1.0
 NEAR_REPEAT_S = 60               # same-time repeats within this many seconds
 SEED = 20270101                  # seed for the synthetic participant
 
-WINDOW_START = date(2021, 1, 1)
-WINDOW_END = date(2024, 12, 31)
+# Real-data example: the participant's study year, including both end dates.
+WINDOW_START = date(2021, 10, 25)
+WINDOW_END = date(2022, 10, 25)
+FULL_START = date(2021, 1, 1)
+FULL_END = date(2024, 12, 31)
+# The morning reading of a day is its first retained glucose reading before this local time.
+MORNING_END = time(10, 0)
+STUDY_BLOCK_DAYS = 30
 
 
 # ---------------------------------------------------------------- parsing
@@ -96,12 +102,11 @@ def make_reading(d):
 
 # ---------------------------------------------------------------- screening
 # Real-data example: the later copy is consistent with the participant's usual
-# time zone. From 2022-07-01 through 2022-07-31 the earlier copy is consistent
-# with where the participant was. These July 2022 boundaries are provisional,
-# pending Jill's exact dates.
+# time zone. From 2022-07-09 through 2022-08-01, inclusive, the earlier copy is
+# consistent with where the participant was.
 def real_shifted_choice(a, b):
     # The earlier copy (a) determines the date range to which the pair belongs.
-    return "earlier" if "2022-07-01" <= a["day"] <= "2022-07-31" else "later"
+    return "earlier" if "2022-07-09" <= a["day"] <= "2022-08-01" else "later"
 
 
 def screen(rows, listed_exclusions, keep_shifted="earlier"):
@@ -612,7 +617,50 @@ def tdays(r, origin):
     return (r["t"] - origin.replace(tzinfo=r["t"].tzinfo)).total_seconds() / 86400.0
 
 
-def analyse(lib, tag, kept, origin, period_start, period_end):
+def period_key(r, res_relative, origin):
+    if not res_relative:
+        return r["day"][:7]
+    start = ((date.fromisoformat(r["day"]) - origin.date()).days // STUDY_BLOCK_DAYS) * STUDY_BLOCK_DAYS
+    end = min(start + STUDY_BLOCK_DAYS - 1, (WINDOW_END - WINDOW_START).days)
+    return "days %03d–%03d" % (start, end)
+
+
+def in_period(r, m, res):
+    if res.get("relative"):
+        return period_key(r, True, res["origin"]) == m
+    return r["day"].startswith(m)
+
+
+def morning_pairs(kept, pairs, morning_end=MORNING_END):
+    '''The first retained glucose reading of each day before morning_end (local),
+    where that reading is paired with a ketone. Fasting status comes from the
+    study protocol; the export is not checked for a fasting marker.'''
+    first = {}
+    for r in sorted((r for r in kept if r["type"] == "glucose"), key=lambda r: (r["local"], r["id"])):
+        if r["local"].time() < morning_end and r["day"] not in first:
+            first[r["day"]] = r
+    by_g = {p["g"]["id"]: p for p in pairs}
+    return [by_g[first[d]["id"]] for d in sorted(first) if first[d]["id"] in by_g]
+
+
+def morning_anchors(kept, pairs, morning_end=MORNING_END):
+    candidates = morning_pairs(kept, pairs, morning_end)
+    if len(candidates) < 2:
+        raise ValueError("fewer than two paired morning glucose readings")
+    candidates.sort(key=lambda p: (p["g"]["t"], p["g"]["id"]))
+    return [candidates[0], candidates[-1]]
+
+
+def anchor_definition(morning_end):
+    return ("Anchors are the morning glucose readings nearest each end of the study period. "
+            "Morning ends at %s local time (parameter morning_end): for each day, the morning reading is "
+            "the first retained glucose reading from 00:00 up to, but not including, %s. "
+            "The study readings were taken fasting in the morning. Only morning readings paired with a ketone "
+            "are used here, because the anchored estimators need a paired ketone."
+            % (morning_end.strftime("%H:%M"), morning_end.strftime("%H:%M")))
+
+
+def analyse(lib, tag, kept, origin, period_start, period_end, relative=False):
     """Ketone statistics for one participant. Adds library requests; call lib.run() after."""
     ks = [r for r in kept if r["type"] == "ketone"]
     gs = [r for r in kept if r["type"] == "glucose"]
@@ -621,13 +669,15 @@ def analyse(lib, tag, kept, origin, period_start, period_end):
     lib.add(tag + "|kdesc", "describe", [(0, k["mmol"]) for k in ks])
     lib.add(tag + "|ktrend", "fit", [(tdays(k, origin), k["mmol"]) for k in ks])
     lib.add(tag + "|kltrend", "fit", [(tdays(k, origin), math.log(k["mmol"])) for k in ks])
-    # monthly regressions of ketone on time, merged
+    # monthly or study-period regressions of ketone on time, merged
     months = defaultdict(list)
     for k in ks:
-        months[k["day"][:7]].append((tdays(k, origin), k["mmol"]))
+        months[period_key(k, relative, origin)].append((tdays(k, origin), k["mmol"]))
     parts = [months[m] for m in sorted(months)]
     lib.add(tag + "|kmerge", "mergecheck", parts=parts)
     res["months"] = sorted(months)
+    res["relative"] = relative
+    res["origin"] = origin
     # daily geometric means of ketones
     byday = defaultdict(list)
     for k in ks:
@@ -788,7 +838,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--jill-export", required=True)
     ap.add_argument("--exclusions", default=os.path.join(OUT, "..", "..", "data", "exclusions.txt"))
+    ap.add_argument("--morning-end", default=MORNING_END.strftime("%H:%M"),
+                    help="end of the morning window, local time HH:MM, exclusive (default 10:00)")
     args = ap.parse_args()
+    morning_end = datetime.strptime(args.morning_end, "%H:%M").time()
     lib = Lib()
     lib.build()
     listed = load_listed(args.exclusions)
@@ -797,20 +850,25 @@ def main():
     meta, hdr, allrows = parse_export(args.jill_export)
     win = [r for r in allrows if in_window(r, WINDOW_START, WINDOW_END)]
     kept, removals, flags = screen(win, listed, keep_shifted=real_shifted_choice)
-    origin = datetime(2021, 1, 1)
-    A = analyse(lib, "A", kept, origin, WINDOW_START, WINDOW_END)
+    origin = datetime(WINDOW_START.year, WINDOW_START.month, WINDOW_START.day)
+    A = analyse(lib, "A", kept, origin, WINDOW_START, WINDOW_END, relative=True)
 
-    # reference data: author's cleaned pairs outside 2023; study year: 2023
-    ref_pairs_all = A["pairs"]
-    ref_pairs = [p for p in ref_pairs_all if not p["day"].startswith("2023")]
-    y_pairs = [p for p in ref_pairs_all if p["day"].startswith("2023")]
-    y_start, y_end = date(2023, 1, 1), date(2023, 12, 31)
-    # anchors: paired glucose nearest the start and the end of the year
-    def near_start(p):
-        return (p["t"] - datetime(2023, 1, 1, tzinfo=p["t"].tzinfo)).total_seconds()
-    anchors = [min(y_pairs, key=near_start), max(y_pairs, key=near_start)]
+    # reference data: the same record's cleaned pairs within 2021-2024 but outside
+    # the study year. Before and after the study year are screened separately.
+    ref_pairs = []
+    for lo, hi in [(FULL_START, WINDOW_START - timedelta(days=1)), (WINDOW_END + timedelta(days=1), FULL_END)]:
+        outside = [r for r in allrows if in_window(r, lo, hi)]
+        outside_kept, _, _ = screen(outside, listed, keep_shifted=real_shifted_choice)
+        ref_pairs.extend(pair(outside_kept)[0])
+    y_pairs = A["pairs"]
+    y_start, y_end = WINDOW_START, WINDOW_END
+    anchors = morning_anchors(kept, y_pairs, morning_end)
     ref_points = [(p["K"], p["G"]) for p in ref_pairs]
     estimate_year(lib, "AY", y_pairs, anchors, ref_points, y_start, y_end)
+    # synthetic participant's reference: the author's cleaned pairs over 2021-2024
+    full = [r for r in allrows if in_window(r, FULL_START, FULL_END)]
+    full_kept, _, _ = screen(full, listed, keep_shifted=real_shifted_choice)
+    ref_pairs_all = pair(full_kept)[0]
 
     # ---------- synthetic participant
     srows_raw, truth = synth_rows()
@@ -820,9 +878,9 @@ def main():
     s_kept, s_removals, s_flags = screen(srows, {})
     s_origin = datetime(2023, 1, 1)
     S = analyse(lib, "S", s_kept, s_origin, date(2023, 1, 1), date(2023, 12, 31))
-    # study view: keep only the glucose readings nearest the ends of the year, and only if paired
+    # study view: keep only the paired morning glucose readings nearest the ends of the year
     s_pairs = S["pairs"]
-    s_anchor = [min(s_pairs, key=lambda p: p["t"]), max(s_pairs, key=lambda p: p["t"])]
+    s_anchor = morning_anchors(s_kept, s_pairs, morning_end)
     # reference for the synthetic participant: the author's cleaned pairs, 2021-2024
     s_ref_points = [(p["K"], p["G"]) for p in ref_pairs_all]
     estimate_year(lib, "SY", s_pairs, s_anchor, s_ref_points, date(2023, 1, 1), date(2023, 12, 31))
@@ -837,7 +895,7 @@ def main():
     ctx = dict(meta=meta, win=win, kept=kept, removals=removals, flags=flags, A=A, listed=listed,
                ref_pairs=ref_pairs, y_pairs=y_pairs, anchors=anchors, est_A=est_A,
                srows=srows, s_kept=s_kept, s_removals=s_removals, s_flags=s_flags, S=S,
-               s_anchor=s_anchor, est_S=est_S, lib=lib, truth=truth)
+               s_anchor=s_anchor, est_S=est_S, lib=lib, truth=truth, morning_end=morning_end)
     import pickle
     with open(os.path.join(tempfile.gettempdir(), "mg_examples_ctx.pkl"), "wb") as f:
         pickle.dump(ctx, f)
@@ -904,7 +962,7 @@ def coverage_table(kept, start, end):
 def monthly_rows(lib, tag, res, origin):
     out = []
     for m in res["months"]:
-        pts = [(tdays(k, origin), k["mmol"]) for k in res["ketones"] if k["day"].startswith(m)]
+        pts = [(tdays(k, origin), k["mmol"]) for k in res["ketones"] if in_period(k, m, res)]
         lib.add("%s|month|%s" % (tag, m), "fit", pts)
         lib.add("%s|monthdesc|%s" % (tag, m), "describe", [(0, y) for x, y in pts])
         out.append(m)
@@ -1004,13 +1062,13 @@ def ketone_section(lib, tag, res, start, end):
     L.append("Trend of ln(ketone) against time: slope %s per day (95%% CI %s to %s), p = %s, about %s%% per year." % (fmt(lt["slope"], 6), fmt(lt["slope_ci_low"], 6), fmt(lt["slope_ci_high"], 6), fmt_p(lt["p_value"]), fmt(pct, 1)))
     L.append("")
     mc = lib.one(tag + "|kmerge")
-    L.append("Check of the additive property: the %d monthly ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: %s)." % (len(res["months"]), "%.1e" % mc["merge_max_abs_diff"]))
+    L.append("Check of the additive property: the %d %s ketone-on-time regressions, merged with `Regression.Merge`, agree with the regression over all ketone readings (largest relative difference in the sums, slope and intercept: %s)." % (len(res["months"]), "30-day study-period" if res.get("relative") else "monthly", "%.1e" % mc["merge_max_abs_diff"]))
     L.append("")
-    L.append("| Month | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |")
+    L.append("| %s | n | Geometric mean ketone (mmol/L) | Slope (mmol/L per day) | Slope p-value |" % ("Study period" if res.get("relative") else "Month"))
     L.append("|---|---:|---:|---:|---:|")
     for m in res["months"]:
         f = lib.one("%s|month|%s" % (tag, m))
-        vals = [k["mmol"] for k in res["ketones"] if k["day"].startswith(m)]
+        vals = [k["mmol"] for k in res["ketones"] if in_period(k, m, res)]
         L.append("| %s | %d | %s | %s | %s |" % (m, len(vals), fmt(gmean(vals), 3), fmt(f["slope"], 4), fmt_p(f["p_value"])))
     return L
 
@@ -1048,7 +1106,7 @@ def estimation_table(est, label_year):
     names = [
         ("a_log", "(a) Pooled log-log reference fit"),
         ("a_lin", "(a) Pooled linear reference fit"),
-        ("b_log", "(b) Anchored log-log fit (recommended, pending decision)"),
+        ("b_log", "(b) Anchored log-log fit"),
         ("b_lin", "(b) Anchored linear fit"),
         ("d", "(d) Constant: geometric mean of the two anchor glucose values"),
         ("c", "(c) Baseline only: straight line in time between the anchors"),
@@ -1187,9 +1245,9 @@ def rules_lines(real=False):
         "4. **Shifted copies (D1).** Two readings of the same type and value whose recorded clock times are exactly N hours apart (N = 1 to 5, within 1 s) are a candidate pair. The candidate is a shifted copy only if it is corroborated: the other analyte, paired within 10 minutes, also has the same value at the same shift (within 60 s). The copy consistent with the participant's time zone is kept. Candidates that are not corroborated are kept and flagged for review.",
         "5. **Review flags.** Two readings of the same type at the same recorded time with different values are kept and flagged.",
         "",
-        ("Keep the copy consistent with the participant's known time zone at the time; flag when unknown. In this record the later copy is kept, except during a period when the participant was in another time zone; there the earlier copy is kept."
+        ("Keep the copy consistent with the participant's known time zone at the time; when unknown, keep the earlier copy and flag it. In this record the later copy is kept, except during a period when the participant was in another time zone; there the earlier copy is kept."
          if real else
-         "Keep the copy consistent with the participant's known time zone at the time; flag when unknown. The synthetic data were generated with the original readings first and the added copies three hours later, so the earlier (original) copy is consistent with the synthetic participant's time zone and is kept."),
+         "Keep the copy consistent with the participant's known time zone at the time; when unknown, keep the earlier copy and flag it. The synthetic data were generated with the original readings first and the added copies three hours later, so the earlier (original) copy is consistent with the synthetic participant's time zone and is kept."),
     ]
 
 
@@ -1205,7 +1263,7 @@ def write_synthetic(c):
     L = ["# Example ketone report: synthetic participant", "", B, "",
          "This report illustrates the per-participant ketone report proposed in [STUDY-SPEC.md](../../STUDY-SPEC.md). It was generated by `scripts/generate_examples.py` from the synthetic input file [synthetic-participant-input.csv](synthetic-participant-input.csv), random seed %d." % SEED,
          "",
-         "The synthetic participant has ketone and glucose readings about once or twice a day through 2023. To imitate the study situation, the estimation section uses only two of the glucose readings, the paired glucose readings nearest the start and the end of the year. The other glucose readings are hidden from the estimators and used afterwards to score them.",
+         "The synthetic participant has ketone and glucose readings about once or twice a day through 2023. To imitate the study situation, the estimation section uses only two of the glucose readings, the paired morning glucose readings nearest the start and the end of the year. The other glucose readings are hidden from the estimators and used afterwards to score them.",
          ""]
     # coverage
     L += ["## 1. Data coverage", "", B, ""]
@@ -1235,8 +1293,8 @@ def write_synthetic(c):
     # estimation
     est = c["est_S"]
     L += ["## 5. ESTIMATED glucose, GKI and M", "", B, ""] + est_intro_common() + [""]
-    L += ["### 5.1 Anchors", ""] + anchor_lines(c["s_anchor"], est) + [""]
-    L += ["### 5.2 Reference fit", ""] + fit_lines(est, "measured pairs from the companion real-meter example, 2021–2024, after screening. This stands in for a pooled fit across participants or periods with real pairs") + [""]
+    L += ["### 5.1 Anchors", "", anchor_definition(c["morning_end"]), ""] + anchor_lines(c["s_anchor"], est) + [""]
+    L += ["### 5.2 Reference fit", ""] + fit_lines(est, "measured pairs from the companion real meter record over 2021–2024, after screening. This stands in for a pooled fit across participants or periods with real pairs") + [""]
     L += ["### 5.3 Accuracy against the hidden measured glucose", ""] + estimation_table(est, "2023") + [""]
     L += ["### 5.4 Year summary from estimates", ""] + derived_lines(est) + [""]
     L += ["![%s: estimated and measured glucose](synthetic-glucose-estimates.png)" % SYN_LABEL, ""]
@@ -1251,35 +1309,40 @@ def write_synthetic(c):
 def write_real(c):
     lib, A = c["lib"], c["A"]
     win = c["win"]
-    dz = Deid(win, c["removals"])
+    dz = Deid(win, c["removals"], day0=WINDOW_START)
     B = "> **%s**" % REAL_LABEL
     L = ["# Example ketone report: real meter data", "", B, "",
          "The study team can compare this report with their own analysis of this participant's record, as a blinded check on the method. The author will disclose whose record it is on request.",
          "",
-         "This report illustrates the per-participant ketone report proposed in [STUDY-SPEC.md](../../STUDY-SPEC.md), using a Keto-Mojo CSV export (version 1.0) covering the years 2021 through 2024. It was generated by `scripts/generate_examples.py`.",
+         "This report illustrates the per-participant ketone report proposed in [STUDY-SPEC.md](../../STUDY-SPEC.md), using a Keto-Mojo CSV export (version 1.0) restricted to this participant's one study year: day 0 through day %d, both included. It was generated by `scripts/generate_examples.py`." % (WINDOW_END - WINDOW_START).days,
          "",
-         "**De-identification.** This report is prepared so that it can be passed on without disclosure concerns. Calendar dates are replaced by study-relative days: day 0 is the recorded date of this participant's first reading in the window, and later days are counted from it. Times of day are kept, because pairing and the duplicate checks depend on them. UTC offsets are omitted, because the dates on which the offset changes for daylight saving would, together with the year, reveal the calendar dates. Years are kept. Reading identifiers are replaced by labels (R0001, R0002, …) assigned in time order within this report only. Notes, tags, meter serial numbers, device identifiers and time-zone names are omitted. These rules follow the specification's de-identification note.",
+         "**De-identification.** Calendar dates are replaced by study-relative days: day 0 is the first day of this participant's study, and later days are counted from it. Times of day are kept, because pairing and the duplicate checks depend on them. UTC offsets are omitted, because the dates on which the offset changes for daylight saving would reveal information about the calendar dates. Calendar years are omitted, and periods are counted from day 0, because only one participant started on any given day, so a start date identifies a participant. Reading identifiers are replaced by labels (R0001, R0002, …) assigned in time order within this report only. Notes, tags, meter serial numbers, device identifiers and time-zone names are omitted. These rules follow the specification's de-identification note.",
          ""]
     L += ["## 1. Data coverage", "", B, ""]
     first = min(win, key=lambda r: r["t"])
     last = max(win, key=lambda r: r["t"])
     L += ["| Item | Value |", "|---|---:|",
-          "| Records in the export within 2021–2024 | %d |" % len(win),
+          "| Records in the export within the study year | %d |" % len(win),
           "| First recorded reading | %s |" % dz.ts(first),
           "| Last recorded reading | %s |" % dz.ts(last),
           "| Ketone readings kept | %d |" % len(A["ketones"]),
           "| Glucose readings kept | %d |" % len(A["glucoses"]),
           "| Days with at least one kept reading | %d of %d |" % (A["days_with"], A["period_days"]),
           ""]
-    L += ["| Year | Ketone readings kept | Glucose readings kept | Days with readings |", "|---|---:|---:|---:|"]
-    for y, k, g, d in coverage_table(c["kept"], WINDOW_START, WINDOW_END):
-        L.append("| %s | %d | %d | %d |" % (y, k, g, d))
+    L += ["| Study period | Ketone readings kept | Glucose readings kept | Days with readings |", "|---|---:|---:|---:|"]
+    # four approximately equal study periods; the last includes the anniversary day
+    for q in range(4):
+        lo = q * 91
+        hi = (q + 1) * 91 - 1 if q < 3 else (WINDOW_END - WINDOW_START).days
+        rs = [r for r in c["kept"] if lo <= dz.day(r["day"]) <= hi]
+        L.append("| days %d–%d | %d | %d | %d |" % (lo, hi, sum(r["type"] == "ketone" for r in rs),
+                 sum(r["type"] == "glucose" for r in rs), len(set(r["day"] for r in rs))))
     L.append("")
     L += ["## 2. Screening", "", B, ""] + rules_lines(real=True) + [""]
     L += screening_lines(win, c["removals"], c["flags"], c["kept"]) + [""]
     shifted = [x for x in c["removals"] if x["rule"].startswith("D1")]
     L += ["Readings removed, other than shifted copies:", ""] + deid_removal_list(c["removals"], dz) + [""]
-    L += ["Shifted copies removed, by year. Every removed shifted copy in this record was shifted by +3 h.", ""] + deid_shifted_by_year(shifted) + [""]
+    L += ["Shifted copies removed during the study year. Every removed shifted copy in this record was shifted by +3 h.", ""] + deid_shifted_by_year(shifted) + [""]
     ex = sorted(shifted, key=lambda x: x["r"]["t"])[:4]
     L += ["Example of removed shifted copies:", "", "| Reading | Recorded time | Type | Value | Reason |", "|---|---|---|---|---|"]
     for x in ex:
@@ -1287,69 +1350,68 @@ def write_real(c):
         L.append("| %s | %s | %s | %s | %s |" % (dz.id(r), dz.ts(r), r["type"], val_str(r), dz.reason(x)))
     L.append("")
     L += ["Flagged for review (kept):", ""] + deid_flag_list(c["flags"], dz) + [""]
-    ks_lines = ketone_section(lib, "A", A, date(2021, 1, 1), date(2024, 12, 31))
-    ks_lines = [l.replace("days from 2021-01-01 00:00, recorded clock", "days from day 0 00:00, recorded clock") for l in ks_lines]
-    ks_lines = [deid_month_row(l, dz, A) for l in ks_lines]
+    ks_lines = ketone_section(lib, "A", A, WINDOW_START, WINDOW_END)
+    ks_lines = [l.replace("days from %s 00:00, recorded clock" % WINDOW_START.isoformat(), "days from day 0 00:00, recorded clock") for l in ks_lines]
+    ks_lines = [re.sub(r"^\| days (\d{3})–(\d{3}) \|", lambda m: "| days %d–%d |" % (int(m.group(1)), int(m.group(2))), l) for l in ks_lines]
     L += ["## 3. Ketone statistics", "", B, ""] + ks_lines + [""]
-    L += ["Monthly rows are labelled by the study-relative days they cover. Each row covers one calendar month, but its calendar position is not shown.", ""]
+    L += ["Each row covers 30 study-relative days counted from day 0, except the shorter last row. Calendar-month boundaries are not shown, because they would reveal information about the start date.", ""]
     L += ["![Ketone readings and daily geometric means, real meter data](real-meter-ketones.png)", ""]
     L += ["## 4. Measured pairs", "", B, "",
           "This record has glucose readings throughout, so GKI and M can be computed from measured pairs. Pairing: each ketone is paired with the nearest glucose not already paired, within 10 minutes; the pair takes the ketone time.", ""]
     L += measured_pairs_section(lib, "A", A) + [""]
     est = c["est_A"]
-    L += ["## 5. ESTIMATED glucose, GKI and M: worked validation on 2023", "", B, "",
-          "To imitate the study situation, all glucose readings in 2023 were hidden except the two paired glucose readings nearest the start and the end of 2023. The estimators see only the 2023 ketones and those two anchors. The hidden measured glucose readings are then used to score the estimates.", "",
-          "The reference fit uses this same record's measured pairs from 2021, 2022 and 2024, not from 2023. In the study, the reference fit would come from participants or periods that have real pairs; using other years of the same participant is a stand-in, and it is optimistic if a person's own other years resemble the hidden year more than other participants do.", ""]
+    L += ["## 5. ESTIMATED glucose, GKI and M: worked validation on the study year", "", B, "",
+          "To imitate the study situation, all glucose readings in the study year were hidden from the estimators except the two paired morning glucose readings nearest the start and the end of the study year. The estimators see only the study year's ketones and those two anchors. The hidden measured glucose readings are then used to score the estimates.", "",
+          "The reference fit uses this same record's measured pairs from before and after the study year, within the four calendar years of the original data collection period, and none from the study year. In the study, the reference fit would come from participants or periods that have real pairs; using other periods of the same participant is a stand-in, and it is optimistic if a person's own other periods resemble the hidden year more than other participants do.", ""]
     L += est_intro_common() + [""]
     al = anchor_lines(c["anchors"], est)
     for a in c["anchors"]:
         al = [l.replace(a["k"]["ts"], dz.ts(a["k"])).replace(a["g"]["ts"], dz.ts(a["g"])) for l in al]
-    L += ["### 5.1 Anchors", ""] + al + [""]
-    L += ["### 5.2 Reference fit", ""] + fit_lines(est, "measured pairs of this record in 2021, 2022 and 2024, after screening") + [""]
-    L += ["### 5.3 Accuracy against the hidden measured glucose", ""] + estimation_table(est, "2023") + [""]
-    L += ["Errors are in mmol/L. Bias is the mean of estimate − measured. Coverage is the share of hidden measured glucose readings that fall inside the estimator's 95% prediction interval.", ""]
-    L += ["### 5.4 Year summary from estimates", ""] + derived_lines(est) + [""]
-    L += ["![Estimated and measured glucose, real meter data, 2023](real-meter-glucose-estimates.png)", ""]
+    L += ["### 5.1 Anchors", "", anchor_definition(c["morning_end"]), ""] + al + ["",
+          "Both anchors pass the screening rules and are retained. Their residuals differ considerably, and the anchored estimators use the average of the two residuals.", ""]
+    L += ["### 5.2 Reference fit", ""] + fit_lines(est, "measured pairs of this record before and after the study year, after screening") + [""]
+    anchor_ids = {a["g"]["id"] for a in c["anchors"]}
+    held_out = dict(est, rows=[e for e in est["rows"] if e["p"]["g"]["id"] not in anchor_ids])
+    L += ["### 5.3 Accuracy against the hidden measured glucose", ""] + estimation_table(held_out, "study year") + [""]
+    L += ["Errors are in mmol/L. Bias is the mean of estimate − measured. Coverage is the share of hidden measured glucose readings that fall inside the estimator's 95% prediction interval. The scores cover all paired glucose readings in the study year except the two anchors.", ""]
+    anchor_ids = {a["g"]["id"] for a in c["anchors"]}
+    morning_ids = {p["g"]["id"] for p in morning_pairs(c["kept"], c["y_pairs"], c["morning_end"])}
+    morning_est = dict(est, rows=[e for e in est["rows"] if e["p"]["g"]["id"] in morning_ids and e["p"]["g"]["id"] not in anchor_ids])
+    L += ["Because the study data were always taken fasting in the morning, the same estimates are also scored on the hidden daily morning glucose readings only, excluding the two anchors:", ""]
+    L += estimation_table(morning_est, "study year") + [""]
+    L += ["### 5.4 Year summary from estimates", ""] + derived_lines(held_out) + [""]
+    L += ["![Estimated and measured glucose, real meter data, study year](real-meter-glucose-estimates.png)", ""]
     L += [B, ""]
     with open(os.path.join(OUT, "real-meter-report.md"), "w") as f:
         f.write("\n".join(L))
     banner = "Real meter data from one Keto-CTA participant; identity withheld (blinded comparison)"
-    # glucose chart for 2023 with study-relative days
-    make_charts("real-meter", banner, A, est, date(2023, 1, 1), date(2023, 12, 31), c["anchors"], "2023", day_offset=dz.day(date(2023, 1, 1)))
-    # ketone chart over all four years, study-relative days
+    # glucose chart for the study year with study-relative days
+    make_charts("real-meter", banner, A, est, WINDOW_START, WINDOW_END, c["anchors"], "study year", day_offset=0)
+    # ketone chart over the study year, study-relative days
     d0 = WINDOW_START
     span = (WINDOW_END - d0).days
     ks = A["ketones"]
     xs = [daynum(k["day"], d0) + (k["local"].hour * 60 + k["local"].minute) / 1440 for k in ks]
     dk = A["daily_k"]
-    ticks = list(range(0, span + 1, 90))
+    ticks = list(range(0, span + 1, 30))
     chart(os.path.join(OUT, "real-meter-ketones.png"), banner,
-          "Ketone readings and daily geometric means, 2021–2024", "Study-relative day", "Ketone (mmol/L)",
+          "Ketone readings and daily geometric means, study year", "Study-relative day", "Ketone (mmol/L)",
           [{"kind": "points", "x": xs, "y": [k["mmol"] for k in ks], "color": (150, 180, 220), "label": "ketone readings", "r": 2},
            {"kind": "line", "x": [daynum(d, d0) for d in dk], "y": [v[1] for v in dk.values()], "color": (20, 70, 140), "label": "daily geometric mean"}],
           (-3, span + 3), (0, max(k["mmol"] for k in ks) * 1.08), xticks=ticks, xtick_labels=[str(t) for t in ticks])
-
-
-def deid_month_row(line, dz, A):
-    m = re.match(r"^\| (\d{4}-\d{2}) \|", line)
-    if not m:
-        return line
-    return line.replace("| %s |" % m.group(1), "| %s |" % deid_month_label(m.group(1), dz), 1)
-
-
 
 
 # ---------------------------------------------------------------- de-identified display (real-meter example)
 class Deid:
     """Display rules for a participant report meant for sharing.
 
-    Calendar dates become study-relative days (day 0 = the recorded date of the
-    participant's first reading in the window). Times of day and UTC offsets are kept.
+    Calendar dates become study-relative days (day 0 = the first day of the
+    participant's study). Times of day are kept; UTC offsets are omitted.
     reading_ids are replaced by labels assigned in time order within this report.
     """
 
-    def __init__(self, rows, removals):
-        self.day0 = date.fromisoformat(min(r["day"] for r in rows))
+    def __init__(self, rows, removals, day0=None):
+        self.day0 = day0 if day0 is not None else date.fromisoformat(min(r["day"] for r in rows))
         order = sorted(rows, key=lambda r: (r["t"], r["type"], r["id"]))
         self.label = {r["id"]: "R%04d" % (i + 1) for i, r in enumerate(order)}
 
@@ -1399,24 +1461,9 @@ def deid_flag_list(flags, dz):
 
 
 def deid_shifted_by_year(shifted):
-    c = Counter(x["r"]["day"][:4] for x in shifted)
-    L = ["| Year of removed copy | Glucose | Ketone | Total |", "|---|---:|---:|---:|"]
-    for y in sorted(c):
-        g = sum(1 for x in shifted if x["r"]["day"].startswith(y) and x["r"]["type"] == "glucose")
-        k = sum(1 for x in shifted if x["r"]["day"].startswith(y) and x["r"]["type"] == "ketone")
-        L.append("| %s | %d | %d | %d |" % (y, g, k, g + k))
     g = sum(1 for x in shifted if x["r"]["type"] == "glucose")
     k = sum(1 for x in shifted if x["r"]["type"] == "ketone")
-    L.append("| **Total** | **%d** | **%d** | **%d** |" % (g, k, g + k))
-    return L
-
-
-def deid_month_label(m, dz):
-    first = date(int(m[:4]), int(m[5:7]), 1)
-    nxt = date(first.year + (first.month == 12), first.month % 12 + 1, 1)
-    a = max(0, dz.day(first))
-    b = dz.day(nxt) - 1
-    return "days %d–%d" % (a, b)
+    return ["| Glucose | Ketone | Total |", "|---:|---:|---:|", "| %d | %d | %d |" % (g, k, g + k)]
 
 
 if __name__ == "__main__":
