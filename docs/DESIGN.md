@@ -247,18 +247,24 @@ The mean-response interval is $\hat y \pm t_{1-\alpha/2,\,N-2}\,s\sqrt{1/N + (x-
 
 **Log-log variant (optional):** `CurveFit.Power` fits $\ln K = a' + b\,\ln G$, that is $K = e^{a'} G^{b}$, with the library's `CurveMeanResponseInterval` and `CurvePredictionInterval`. Valid glucose and ketones are positive, so the logarithms exist. $R^2$ on the log scale is not comparable with $R^2$ on the original scale; the library's `FitLikelihood` compares fits on the original-units likelihood. The constant-GKI model is the special case $b = 1$.
 
-## 9. GKI and the experimental metric M
+## 9. GKI and the metric M
 
 For each valid pair, in mmol/L, $\text{GKI} = G/K$ (Meidenbauer et al. 2015).
 
-**Jill's leading candidate, still experimental** ("not decided mathematically yet"):
+**Decided (Jill, January 1, 2027) (Q17).** For now, the metric is:
 
 $$
 M = -10\,\log_{10}\!\left(\frac{\text{GKI}}{A}\right)
 = 10\left(\log_{10} A + \log_{10} K - \log_{10} G\right)
 $$
 
-**Decided (Jill, January 1, 2027):** the anchor $A$ is a named parameter, with default $A = 4$ ($A > 0$). GKI 4 is a convention used here as a reference point, not an established clinical cut-off. Reports state which anchor was used. Changing from $A$ to $A'$ adds the same constant $10\log_{10}(A'/A)$ to every M value. All values below use $A = 4$.
+Jill chose this definition for four reasons:
+- The logarithmic scale better approximates the relative strength of therapeutic ketosis.
+- The scale is zero at GKI 4.
+- Higher is better, which suits human psychology.
+- The factor of 10 puts the result on a human scale, so a person can say, for example, "index was 5 today".
+
+**Zero point. Decided (Jill, January 1, 2027):** the anchor $A$ is a named parameter, with default $A = 4$ ($A > 0$). Jill deliberately chose GKI 4 as a practical, sustainable target, because tighter ranges are hard to reach and sustain. It is not an edge of any Keto-Mojo band (it falls inside their 3–6 band). It is a convention used here as a reference point, not an established clinical cut-off. Reports state which anchor was used. Changing from $A$ to $A'$ adds the same constant $10\log_{10}(A'/A)$ to every M value. All values below use $A = 4$.
 
 The sign is inverted deliberately so that higher is better. $M = 0$ at GKI $= A$; with the default, $M = 0$ at GKI 4, and for positive values GKI ≤ 4 if and only if M ≥ 0. Halving GKI adds $10\log_{10} 2 \approx 3.0103$. M needs $G > 0$ and $K > 0$, which the validity rules provide.
 
@@ -267,6 +273,35 @@ The sign is inverted deliberately so that higher is better. $M = 0$ at GKI $= A$
 | M | −3.0103 | 0 | 3.0103 | 6.0206 | 10.0000 | 11.2494 |
 
 These agree with Jill's anchors. On the raw scale, 4 → 3 and 0.4 → 0.3 are differences of 1 and 0.1, although both change GKI by the same factor 4/3. Both change M by 1.2494.
+
+### Reference: Keto-Mojo's GKI bands expressed as M
+
+Keto-Mojo publishes five GKI bands on its card ["The GKI Formula & How to Interpret the Results"](https://keto-mojo.com/uploads/2020/05/Keto-Mojo-GKI-Levels-Infographic.pdf) ([copy supplied by Jill](references/keto-mojo-gki-card.jpg)). The table converts the card's edges with $A = 4$. Because lower GKI gives higher M, the order of each range is reversed. The bands below are reference information; they do not define M or its zero point.
+
+| Keto-Mojo GKI | Keto-Mojo description | M ($A = 4$) |
+|---|---|---|
+| ≤ 1 | Highest therapeutic level of ketosis | ≥ +6.02 |
+| 1–3 | High therapeutic level of ketosis | +6.02 to +1.25 |
+| 3–6 | Moderate level of ketosis | +1.25 to −1.76 |
+| 6–9 | Low level of ketosis | −1.76 to −3.52 |
+| ≥ 9 | Not in ketosis | ≤ −3.52 |
+
+| GKI edge | 1 | 3 | 6 | 9 |
+|---|---:|---:|---:|---:|
+| M | +6.0206 | +1.2494 | −1.7609 | −3.5218 |
+
+The card prints adjacent bands with shared edge values (1, 3, 6 and 9), so this table preserves those edges as printed rather than assigning each edge to one band.
+
+The card calculates GKI as [glucose (mg/dL) ÷ 18] ÷ ketone (mmol/L). This project uses 18.016 (section 2). For the same readings, the card's GKI is higher by a factor of $18.016/18 \approx 1.000889$, or 0.09%, and the corresponding M is lower by $10\log_{10}(18.016/18) \approx 0.0039$. Near a band edge, the difference can put the same readings on different sides of that edge.
+
+#### Worked example (January 1, 2027, 22:53/22:54)
+
+BG 71 mg/dL and BK 4.3 mmol/L.
+
+- $G = 71/18.016 \approx 3.940941$ mmol/L.
+- $\text{GKI} = (71/18.016)/4.3 \approx 0.916498$, displayed as **0.916**. The Keto-Mojo app shows **0.9**, truncated to one decimal.
+- $M = -10\log_{10}(\text{GKI}/4) \approx 6.399285$, displayed as **+6.40**, computed from the full-precision GKI.
+- With the card's divisor, GKI would be $71/18/4.3 \approx 0.917313$. Both values are at or below 1, Keto-Mojo's highest therapeutic band.
 
 **Meter resolution.** The meter reports ketones in steps of 0.1 mmol/L and glucose in steps of 1 mg/dL. At a fixed glucose, changing ketones from 0.1 to 0.2 mmol/L changes M by $10\log_{10} 2 \approx 3.0103$; from 0.2 to 0.3 changes it by $10\log_{10}(3/2) \approx 1.7609$. By comparison, glucose from 86 to 87 mg/dL changes M by $-10\log_{10}(87/86) \approx -0.0502$. M values based on low ketone readings therefore need caution. Exactly zero ketones remain excluded (section 3).
 
@@ -342,7 +377,7 @@ Automated tests use synthetic data only. Real meter data stays out of the reposi
 
 ## 12. Open questions for Jill
 
-Question numbers are unchanged from earlier drafts so that references to them remain valid. Q1 (section 2), Q6 (section 5), Q12 (section 9), Q14 (section 3a) and Q18 (sections 7 and 8) are closed. The main parts of Q4 (the 10-minute pairing window) and Q8 (the bin sizes) are closed; only the details below remain.
+Question numbers are unchanged from earlier drafts so that references to them remain valid. Q1 (section 2), Q6 (section 5), Q12 (section 9), Q14 (section 3a), Q17 (section 9) and Q18 (sections 7 and 8) are closed. The main parts of Q4 (the 10-minute pairing window) and Q8 (the bin sizes) are closed; only the details below remain.
 
 - **Q2.** What should happen to malformed records, unknown units or reading types, and negative values? Proposed: stop on a malformed file structure; report and skip individual bad readings. Also, should an exclusion id that is not found in the input produce a warning? **Cleanup:** approve the method for the one-time historical cleanup and subsequent merging of new downloads by `reading_id` (section 3a).
 - **Q3.** Should manually entered readings be treated like device readings?
@@ -356,7 +391,6 @@ Question numbers are unchanged from earlier drafts so that references to them re
 - **Q13.** Does the new validity rule completely replace the 2022 glucose filters, as proposed in section 3?
 - **Q15.** Confirm that the daily BG and BK geometric means that accompany GKI and M use only the same valid pairs, with unpaired readings reported in separate series.
 - **Q16.** How should readings be adjusted for time of day, once the library provides multiple regression or a cosinor fit (section 6a)?
-- **Q17.** After experimenting on real data, is $M = -10\log_{10}(\text{GKI}/A)$ the final logarithmic metric (section 9)?
 
 Deferred: the graph viewer is to be specified after the core and console app run (section 13).
 
@@ -375,3 +409,4 @@ Deferred: the graph viewer is to be specified after the core and console app run
 - LinearRegression.Pvalues: [docs/MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md), [docs/API-MAP.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/API-MAP.md), [docs/academic-references.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/academic-references.md).
 - Data rule source for this project: [data/exclusions.txt](../data/exclusions.txt).
 - Soto-Mota, A., Boëthius, S., Deloudi, S., Fante, C., Spritzler, F., and Greenow, D. (2026). Morning trough, evening peak: 11.8 million measurements reveal a circadian rhythm of blood β-hydroxybutyrate and its inverse coupling with glucose. *Nutrition & Metabolism*. Article in Press. Received 13 April 2026; accepted 4 November 2026. [doi:10.1186/s12986-026-01245-7](https://doi.org/10.1186/s12986-026-01245-7).
+- Keto-Mojo. "The GKI Formula & How to Interpret the Results." [Keto-Mojo PDF](https://keto-mojo.com/uploads/2020/05/Keto-Mojo-GKI-Levels-Infographic.pdf), accessed January 1, 2027. [Copy of the image supplied by Jill](references/keto-mojo-gki-card.jpg).
