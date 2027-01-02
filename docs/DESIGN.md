@@ -192,7 +192,7 @@ $$
 S_{xy}(A\cup B) = S_{xy}(A) + S_{xy}(B) + \frac{N_A N_B}{N_A+N_B}(\bar x_B-\bar x_A)(\bar y_B-\bar y_A)
 $$
 
-and likewise for $S_{xx}$ and $S_{yy}$. Source: [library MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md). For the general method, see [Kutner, Nachtsheim and Neter 2004](#references), section TBD (Jill to confirm).
+and likewise for $S_{xx}$ and $S_{yy}$. Source: [library MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md). For the general method, see [Kutner, Nachtsheim and Neter 2004](#references), Chapter 1, "Least Squares Estimators," p. 17, and "Properties of Least Squares Estimators," p. 18. The Gauss–Markov theorem states that, under the conditions of regression model (1.1), the least squares estimators $b_0$ and $b_1$ are unbiased and have minimum variance among all unbiased linear estimators. Merging sums yields exactly the same estimators as a direct fit over the same readings, so the Gauss–Markov theorem carries over to merged fits.
 
 **Numeric check.** Take $(x, y)$ = (1, 90), (2, 100), (3, 95), (4, 110), (5, 105), (7, 120). Split into A = first 2, B = next 1 (a single point), C = last 3.
 
@@ -235,7 +235,7 @@ Jill's ketones tend to fall when glucose rises ($b < 0$). A constant-GKI model i
 | Prediction interval for one individual ketone reading | `RegressionPvalue.PredictionInterval(x, level)` |
 | Slope confidence interval, slope p-value | `ConfidenceInterval(level)`, `PValue` |
 
-The mean-response interval is $\hat y \pm t_{1-\alpha/2,\,N-2}\,s\sqrt{1/N + (x-\bar x)^2/S_{xx}}$. The prediction interval adds 1 under the square root. Here $s^2 = \text{RSS}/(N-2)$. These are stated in [MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md); textbook section TBD (Jill to confirm). **Proposed:** use 95% for both. The individual prediction interval is the relevant one when estimating a single ketone.
+The mean-response interval is $\hat y \pm t_{1-\alpha/2,\,N-2}\,s\sqrt{1/N + (x-\bar x)^2/S_{xx}}$. The prediction interval adds 1 under the square root. Here $s^2 = \text{RSS}/(N-2)$. These are stated in [MATH.md](https://github.com/NinerXrayBravoTwoTwo/linear-regression-pvalues/blob/main/docs/MATH.md); see also [Kutner, Nachtsheim and Neter 2004](#references), §2.4, "Interval Estimation of E\{Yh\}," p. 52, for the mean-response interval, and §2.5, "Prediction of New Observation," p. 55, for the prediction interval. **Proposed:** use 95% for both. The individual prediction interval is the relevant one when estimating a single ketone.
 
 **Decided:** every estimated value is flagged as estimated and never mixed with measured values in a regression, mean or count. Any GKI or M derived from an estimated ketone is also flagged.
 
@@ -342,7 +342,7 @@ Automated tests use synthetic data only. Real meter data stays out of the reposi
 
 ## 12. Open questions for Jill
 
-Question numbers are unchanged from earlier drafts so that references to them remain valid. Q1 (section 2), Q6 (section 5), Q12 (section 9) and Q14 (section 3a) are closed. The main parts of Q4 (the 10-minute pairing window) and Q8 (the bin sizes) are closed; only the details below remain.
+Question numbers are unchanged from earlier drafts so that references to them remain valid. Q1 (section 2), Q6 (section 5), Q12 (section 9), Q14 (section 3a) and Q18 (sections 7 and 8) are closed. The main parts of Q4 (the 10-minute pairing window) and Q8 (the bin sizes) are closed; only the details below remain.
 
 - **Q2.** What should happen to malformed records, unknown units or reading types, and negative values? Proposed: stop on a malformed file structure; report and skip individual bad readings. Also, should an exclusion id that is not found in the input produce a warning? **Cleanup:** approve the method for the one-time historical cleanup and subsequent merging of new downloads by `reading_id` (section 3a).
 - **Q3.** Should manually entered readings be treated like device readings?
@@ -357,7 +357,6 @@ Question numbers are unchanged from earlier drafts so that references to them re
 - **Q15.** Confirm that the daily BG and BK geometric means that accompany GKI and M use only the same valid pairs, with unpaired readings reported in separate series.
 - **Q16.** How should readings be adjusted for time of day, once the library provides multiple regression or a cosinor fit (section 6a)?
 - **Q17.** After experimenting on real data, is $M = -10\log_{10}(\text{GKI}/A)$ the final logarithmic metric (section 9)?
-- **Q18.** Which sections of Kutner, Nachtsheim and Neter (2004) should be cited for the summed-squares method in section 7 and the intervals in section 8?
 
 Deferred: the graph viewer is to be specified after the core and console app run (section 13).
 
